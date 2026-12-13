@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Calculator, FileText, Info, ListChecks, MessageSquare, Route, Settings2, Wallet } from "lucide-react";
+import { AlertTriangle, Calculator, FileText, Info, LayoutDashboard, ListChecks, MessageSquare, Pencil, Route, Settings2, Wallet } from "lucide-react";
 import { Formulario } from "@/components/Formulario";
-import { Indice, Seccion } from "@/components/Seccion";
+import { Pestanas } from "@/components/Pestanas";
+import { Seccion } from "@/components/Seccion";
+import { Ventana } from "@/components/Ventana";
 import { Bitacora, type Comentario } from "@/components/operacion/Bitacora";
 import { NuevoCosteo, ResumenCosteo, TablaCosteo, type LineaCosteo, type Resumen } from "@/components/operacion/Costeo";
 import { PanelDocumentos, type Documento, type Requerido } from "@/components/operacion/Documentos";
@@ -28,9 +30,16 @@ const TABLA: Record<TipoReferencia, string> = {
   ALMACENAJE: "ref_almacenaje",
 };
 
-export default async function ReferenciaPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ReferenciaPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ pestana?: string }>;
+}) {
   const perfil = await exigirInterno();
   const refId = Number((await params).id);
+  const { pestana } = await searchParams;
   const supabase = await crearClienteServidor();
   const escribe = puedeEscribir(perfil);
   const costos = puedeVerCostos(perfil);
@@ -155,6 +164,90 @@ export default async function ReferenciaPage({ params }: { params: Promise<{ id:
     );
   }
 
+  const listaTareas = (tareas.data ?? []) as unknown as Tarea[];
+  const listaPagos = (pagos.data ?? []) as unknown as SolicitudPago[];
+  const listaComentarios = (comentarios.data ?? []) as unknown as Comentario[];
+  const observados = docs.filter((x) => x.estado === "observado").length;
+  const tareasAbiertas = listaTareas.filter((t) => t.estado === "pendiente" || t.estado === "en_proceso").length;
+  const pagosEnTramite = listaPagos.filter((x) => x.estado === "solicitada" || x.estado === "aprobada").length;
+  const icono = (I: typeof Pencil) => <I className="h-4 w-4" strokeWidth={1.8} />;
+  const prov = r.proveedor as { nombre_corto: string | null; razon_social: string } | null;
+
+  const resumenPestana = (
+    <div className="space-y-4">
+      <Seccion titulo={`Etapa ${actual?.orden ?? "—"} de ${etapas.length} · ${actual?.nombre ?? ""}`} icono={Route}>
+        <LineaEtapas etapas={etapas} actualId={r.etapa_id} historial={(historial.data ?? []) as Paso[]} estado={r.estado} />
+        {!soloLectura && (
+          <div className="mt-4 border-t border-borde pt-4">
+            <CambiarEtapa etapas={etapas} actualId={r.etapa_id} accion={cambiarEtapa.bind(null, refId)} faltantes={faltantes} />
+          </div>
+        )}
+      </Seccion>
+      {faltantes.length > 0 && r.estado === "activa" && (
+        <p className="flex items-start gap-2 rounded-lg border border-aviso/40 bg-aviso/10 p-3 text-sm text-aviso">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            Para avanzar faltan: {faltantes.join(", ")}.{" "}
+            <Link href="?pestana=documentos" className="font-medium underline">Subir documentos</Link>
+          </span>
+        </p>
+      )}
+      <Seccion titulo="Resumen" icono={Info}>
+        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <Dato titulo="Responsable" valor={(r.responsable as { nombre: string } | null)?.nombre} />
+          <Dato titulo="Proveedor" valor={prov ? (prov.nombre_corto ?? prov.razon_social) : null} />
+          <Dato
+            titulo="Viene de"
+            valor={
+              r.origen ? (
+                <Link href={`/referencias/${(r.origen as { id: number }).id}`} className="codigo text-marca">
+                  {(r.origen as { codigo: string }).codigo}
+                </Link>
+              ) : null
+            }
+          />
+          <Dato
+            titulo="Generó"
+            valor={
+              (hijas.data ?? []).length ? (
+                <span className="flex flex-wrap gap-1">
+                  {(hijas.data ?? []).map((h) => (
+                    <Link key={h.id} href={`/referencias/${h.id}`} className="codigo text-marca">
+                      {h.codigo}
+                    </Link>
+                  ))}
+                </span>
+              ) : null
+            }
+          />
+        </dl>
+      </Seccion>
+    </div>
+  );
+
+  const costosPestana = (
+    <div className="space-y-4">
+      <Seccion titulo="Solicitudes de pago" icono={Wallet} extra={escribe && (
+        <NuevaSolicitud
+          expedienteId={exp.id}
+          referenciaId={refId}
+          proveedores={c.proveedores}
+          documentos={docs.map((x) => ({ value: x.id, label: `${x.tipo_documento} · ${x.nombre_archivo}` }))}
+        />
+      )}>
+        <ListaPagos pagos={listaPagos} aprueba={perfil.rol === "finanzas"} />
+      </Seccion>
+      {costos && (
+        <Seccion titulo="Costeo de la referencia" icono={Calculator} extra={escribe && <NuevoCosteo expedienteId={exp.id} referenciaId={refId} conceptos={c.conceptos} proveedores={c.proveedores} />}>
+          <div className="space-y-4">
+            <ResumenCosteo r={resumen.data as Resumen | null} />
+            <TablaCosteo lineas={(costeo.data ?? []) as unknown as LineaCosteo[]} puedeEscribir={escribe} />
+          </div>
+        </Seccion>
+      )}
+    </div>
+  );
+
   return (
     <>
       <Encabezado
@@ -177,141 +270,68 @@ export default async function ReferenciaPage({ params }: { params: Promise<{ id:
       >
         {r.estado !== "activa" && <Insignia tono={r.estado === "anulada" ? "alerta" : "apagado"}>{r.estado}</Insignia>}
         {!r.visible_cliente && <Insignia tono="apagado">Oculta al cliente</Insignia>}
+        {escribe && (
+          <Ventana boton="Editar" titulo={`Editar ${r.codigo}`} descripcion="Responsable, proveedor y visibilidad en el portal." lado="panel" icono={icono(Pencil)}>
+            <Formulario accion={actualizarReferencia.bind(null, refId)}>
+              <Selector name="responsable_id" label="Responsable" opciones={gente} defaultValue={r.responsable_id} />
+              <Selector name="proveedor_id" label="Proveedor principal" opciones={c.proveedores} defaultValue={r.proveedor_id} />
+              <AreaTexto name="descripcion" label="Descripción" defaultValue={r.descripcion} filas={2} />
+              <Casilla name="visible_cliente" label="El cliente ve esta referencia en su portal" defaultChecked={r.visible_cliente} />
+              <div className="rounded-lg border border-alerta/30 bg-alerta/5 p-3">
+                <Casilla name="anulada" label="Anular referencia (deja de contar en el avance)" defaultChecked={r.estado === "anulada"} />
+              </div>
+            </Formulario>
+          </Ventana>
+        )}
       </Encabezado>
 
-      <Indice
-        items={[
-          ["etapas", "Etapas"],
-          ["operacion", "Operación"],
-          ["documentos", `Documentos (${docs.length})`],
-          ["tareas", "Tareas"],
-          ["bitacora", "Bitácora"],
-          ["pagos", "Pagos"],
-          ...(costos ? ([["costeo", "Costeo"]] as [string, string][]) : []),
+      <Pestanas
+        inicial={pestana}
+        pestanas={[
+          { id: "resumen", etiqueta: "Etapas", icono: icono(LayoutDashboard), alerta: faltantes.length > 0, contador: faltantes.length || undefined, contenido: resumenPestana },
+          {
+            id: "operacion",
+            etiqueta: "Operación",
+            icono: icono(Settings2),
+            contenido: <Seccion titulo="Datos de la operación" icono={Settings2}>{especifico}</Seccion>,
+          },
+          {
+            id: "documentos",
+            etiqueta: "Documentos",
+            icono: icono(FileText),
+            contador: docs.length,
+            alerta: observados > 0,
+            contenido: (
+              <Seccion titulo="Documentos" icono={FileText}>
+                <PanelDocumentos expedienteId={exp.id} referenciaId={refId} documentos={docs} requeridos={reqs} tipos={c.tiposDocumento} puedeEscribir={escribe} />
+              </Seccion>
+            ),
+          },
+          {
+            id: "tareas",
+            etiqueta: "Tareas",
+            icono: icono(ListChecks),
+            contador: tareasAbiertas,
+            contenido: (
+              <Seccion titulo="Tareas" icono={ListChecks} extra={escribe && <NuevaTarea expedienteId={exp.id} referenciaId={refId} equipo={gente} />}>
+                <ListaTareas tareas={listaTareas} puedeEscribir={escribe} />
+              </Seccion>
+            ),
+          },
+          {
+            id: "bitacora",
+            etiqueta: "Bitácora",
+            icono: icono(MessageSquare),
+            contador: listaComentarios.length,
+            contenido: (
+              <Seccion titulo="Bitácora" icono={MessageSquare}>
+                <Bitacora expedienteId={exp.id} referenciaId={refId} comentarios={listaComentarios} puedeEscribir={escribe} alias={gente.map((g) => g.alias)} />
+              </Seccion>
+            ),
+          },
+          { id: "costos", etiqueta: costos ? "Costos y pagos" : "Pagos", icono: icono(Wallet), contador: pagosEnTramite, contenido: costosPestana },
         ]}
       />
-
-      <div className="space-y-4">
-        <Seccion id="etapas" titulo={`Etapa ${actual?.orden ?? "—"} de ${etapas.length} · ${actual?.nombre ?? ""}`} icono={Route}>
-          <LineaEtapas etapas={etapas} actualId={r.etapa_id} historial={(historial.data ?? []) as Paso[]} estado={r.estado} />
-          {!soloLectura && (
-            <div className="mt-4 border-t border-borde pt-4">
-              <CambiarEtapa etapas={etapas} actualId={r.etapa_id} accion={cambiarEtapa.bind(null, refId)} faltantes={faltantes} />
-            </div>
-          )}
-        </Seccion>
-
-        <div className="grid gap-4 lg:grid-cols-3">
-          <div className="min-w-0 space-y-4 lg:col-span-2">
-            <Seccion id="operacion" titulo="Datos de la operación" icono={Settings2}>
-              {especifico}
-            </Seccion>
-
-            <Seccion id="documentos" titulo="Documentos" icono={FileText}>
-              <PanelDocumentos
-                expedienteId={exp.id}
-                referenciaId={refId}
-                documentos={docs}
-                requeridos={reqs}
-                tipos={c.tiposDocumento}
-                puedeEscribir={escribe}
-              />
-            </Seccion>
-
-            <Seccion id="tareas" titulo="Tareas" icono={ListChecks}>
-              <div className="space-y-3">
-                <ListaTareas tareas={(tareas.data ?? []) as unknown as Tarea[]} puedeEscribir={escribe} />
-                {escribe && <NuevaTarea expedienteId={exp.id} referenciaId={refId} equipo={gente} />}
-              </div>
-            </Seccion>
-
-            <Seccion id="pagos" titulo="Solicitudes de pago" icono={Wallet}>
-              <div className="space-y-3">
-                <ListaPagos pagos={(pagos.data ?? []) as unknown as SolicitudPago[]} aprueba={perfil.rol === "finanzas"} />
-                {escribe && (
-                  <NuevaSolicitud
-                    expedienteId={exp.id}
-                    referenciaId={refId}
-                    proveedores={c.proveedores}
-                    documentos={docs.map((x) => ({ value: x.id, label: `${x.tipo_documento} · ${x.nombre_archivo}` }))}
-                  />
-                )}
-              </div>
-            </Seccion>
-
-            {costos && (
-              <Seccion id="costeo" titulo="Costeo de la referencia" icono={Calculator}>
-                <div className="space-y-4">
-                  <ResumenCosteo r={resumen.data as Resumen | null} />
-                  <TablaCosteo lineas={(costeo.data ?? []) as unknown as LineaCosteo[]} puedeEscribir={escribe} />
-                  {escribe && <NuevoCosteo expedienteId={exp.id} referenciaId={refId} conceptos={c.conceptos} proveedores={c.proveedores} />}
-                </div>
-              </Seccion>
-            )}
-          </div>
-
-          <aside className="min-w-0 space-y-4">
-            <Seccion titulo="Resumen" icono={Info}>
-              <dl className="grid grid-cols-2 gap-3">
-                <Dato titulo="Responsable" valor={(r.responsable as { nombre: string } | null)?.nombre} />
-                <Dato
-                  titulo="Proveedor"
-                  valor={(() => {
-                    const p = r.proveedor as { nombre_corto: string | null; razon_social: string } | null;
-                    return p ? (p.nombre_corto ?? p.razon_social) : null;
-                  })()}
-                />
-                <Dato
-                  titulo="Viene de"
-                  valor={
-                    r.origen ? (
-                      <Link href={`/referencias/${(r.origen as { id: number }).id}`} className="codigo text-marca">
-                        {(r.origen as { codigo: string }).codigo}
-                      </Link>
-                    ) : null
-                  }
-                />
-                <Dato
-                  titulo="Generó"
-                  valor={
-                    (hijas.data ?? []).length ? (
-                      <span className="flex flex-wrap gap-1">
-                        {(hijas.data ?? []).map((h) => (
-                          <Link key={h.id} href={`/referencias/${h.id}`} className="codigo text-marca">
-                            {h.codigo}
-                          </Link>
-                        ))}
-                      </span>
-                    ) : null
-                  }
-                />
-              </dl>
-              {escribe && (
-                <details className="mt-4 border-t border-borde pt-3">
-                  <summary className="cursor-pointer text-sm font-medium text-marca">Responsable y visibilidad</summary>
-                  <Formulario accion={actualizarReferencia.bind(null, refId)} className="mt-3">
-                    <Selector name="responsable_id" label="Responsable" opciones={gente} defaultValue={r.responsable_id} />
-                    <Selector name="proveedor_id" label="Proveedor principal" opciones={c.proveedores} defaultValue={r.proveedor_id} />
-                    <AreaTexto name="descripcion" label="Descripción" defaultValue={r.descripcion} filas={2} />
-                    <Casilla name="visible_cliente" label="El cliente ve esta referencia en su portal" defaultChecked={r.visible_cliente} />
-                    <Casilla name="anulada" label="Anular referencia" defaultChecked={r.estado === "anulada"} />
-                  </Formulario>
-                </details>
-              )}
-            </Seccion>
-
-            <Seccion id="bitacora" titulo="Bitácora" icono={MessageSquare}>
-              <Bitacora
-                expedienteId={exp.id}
-                referenciaId={refId}
-                comentarios={(comentarios.data ?? []) as unknown as Comentario[]}
-                puedeEscribir={escribe}
-                alias={gente.map((g) => g.alias)}
-              />
-            </Seccion>
-          </aside>
-        </div>
-      </div>
     </>
   );
 }

@@ -1,6 +1,7 @@
+import { Ventana } from "@/components/Ventana";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Landmark, ListOrdered, Receipt, Send } from "lucide-react";
+import { Landmark, ListOrdered, Receipt, Send, Plus } from "lucide-react";
 import { BotonAccion, Formulario } from "@/components/Formulario";
 import { Seccion } from "@/components/Seccion";
 import { Dato, Encabezado, Insignia, Vacio, dinero, fecha } from "@/components/ui";
@@ -97,7 +98,7 @@ export default async function ComprobantePage({ params }: { params: Promise<{ id
         <div className="min-w-0 space-y-4 lg:col-span-2">
           <Seccion titulo="Detalle e imputación" icono={ListOrdered}>
             {(lineas ?? []).length === 0 ? (
-              <Vacio>Agrega las líneas del comprobante.</Vacio>
+              <Vacio>Este comprobante aún no tiene líneas. Usa «Agregar línea» para registrar cada concepto.</Vacio>
             ) : (
               <div className="overflow-x-auto rounded-lg border border-borde">
                 <table className="w-full min-w-[40rem] text-sm">
@@ -148,9 +149,8 @@ export default async function ComprobantePage({ params }: { params: Promise<{ id
               </div>
             )}
             {editable && (
-              <details className="mt-3 rounded-lg border border-borde p-3" open={(lineas ?? []).length === 0}>
-                <summary className="cursor-pointer text-sm font-medium text-marca">+ Agregar línea</summary>
-                <Formulario accion={agregarLinea.bind(null, compId)} textoBoton="Agregar línea" limpiar className="mt-3">
+              <Ventana boton="Agregar línea" titulo="Agregar línea" lado="modal" claseBoton="boton-mini" icono={<Plus className="h-3.5 w-3.5" />}>
+                <Formulario accion={agregarLinea.bind(null, compId)} textoBoton="Agregar línea" limpiar>
                   <div className="grid gap-3 sm:grid-cols-3">
                     <select name="concepto_id" className="campo" defaultValue="">
                       <option value="">Concepto…</option>
@@ -182,7 +182,7 @@ export default async function ComprobantePage({ params }: { params: Promise<{ id
                     </select>
                   </div>
                 </Formulario>
-              </details>
+              </Ventana>
             )}
           </Seccion>
 
@@ -203,9 +203,8 @@ export default async function ComprobantePage({ params }: { params: Promise<{ id
                 </ul>
               )}
               {registraPagos && (
-                <details className="mt-3 rounded-lg border border-borde p-3">
-                  <summary className="cursor-pointer text-sm font-medium text-marca">+ Registrar {emitido ? "cobro" : "pago"}</summary>
-                  <Formulario accion={registrarPago.bind(null, compId)} limpiar className="mt-3">
+                <Ventana boton={emitido ? "Registrar cobro" : "Registrar pago"} titulo={emitido ? "Registrar cobro" : "Registrar pago"} lado="modal" claseBoton="boton-mini" icono={<Plus className="h-3.5 w-3.5" />}>
+                  <Formulario accion={registrarPago.bind(null, compId)} limpiar>
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                       <input name="fecha" type="date" required defaultValue={new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" })} className="campo" />
                       <input name="monto" type="number" step="0.01" required placeholder="Monto" className="campo" />
@@ -233,7 +232,7 @@ export default async function ComprobantePage({ params }: { params: Promise<{ id
                       </select>
                     </div>
                   </Formulario>
-                </details>
+                </Ventana>
               )}
             </Seccion>
           )}
@@ -337,9 +336,8 @@ export default async function ComprobantePage({ params }: { params: Promise<{ id
               </div>
             )}
             {finanzas && (
-              <details className="mt-3 border-t border-borde pt-3">
-                <summary className="cursor-pointer text-sm font-medium text-marca">SUNAT y archivos</summary>
-                <Formulario accion={guardarDatosSunat.bind(null, compId)} className="mt-3">
+              <Ventana boton="SUNAT y archivos" titulo="SUNAT y archivos" lado="panel" claseBoton="boton-mini">
+                <Formulario accion={guardarDatosSunat.bind(null, compId)}>
                   <input name="enlace_pdf" defaultValue={k.enlace_pdf ?? ""} placeholder="Enlace PDF" className="campo" />
                   <input name="enlace_xml" defaultValue={k.enlace_xml ?? ""} placeholder="Enlace XML" className="campo" />
                   <input name="enlace_cdr" defaultValue={k.enlace_cdr ?? ""} placeholder="Enlace CDR" className="campo" />
@@ -353,7 +351,7 @@ export default async function ComprobantePage({ params }: { params: Promise<{ id
                   </div>
                 )}
                 <p className="mt-2 text-[11px] text-tenue">El envío automático a SUNAT por un OSE/PSE se conecta en un paso siguiente.</p>
-              </details>
+              </Ventana>
             )}
           </Seccion>
         </aside>

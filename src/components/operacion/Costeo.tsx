@@ -1,3 +1,5 @@
+import { Plus } from "lucide-react";
+import { Ventana } from "@/components/Ventana";
 import { BotonAccion, Formulario } from "@/components/Formulario";
 import { Vacio, dinero } from "@/components/ui";
 import { anularCosteo, registrarCosteo } from "@/app/(interno)/colaboracion";
@@ -128,9 +130,8 @@ export function NuevoCosteo({
   proveedores: { value: number; label: string }[];
 }) {
   return (
-    <details className="rounded-lg border border-borde p-3">
-      <summary className="cursor-pointer text-sm font-medium text-marca">Agregar línea de costeo</summary>
-      <Formulario accion={registrarCosteo.bind(null, expedienteId, referenciaId)} textoBoton="Agregar" limpiar className="mt-3">
+    <Ventana boton="Agregar línea de costeo" titulo="Nueva línea de costeo" descripcion="Costo o venta prevista, antes de tener la factura." icono={<Plus className="h-4 w-4" />}>
+      <Formulario accion={registrarCosteo.bind(null, expedienteId, referenciaId)} textoBoton="Agregar" limpiar>
         <div className="grid gap-3 sm:grid-cols-3">
           <select name="concepto_id" required className="campo" defaultValue="">
             <option value="" disabled>
@@ -159,13 +160,13 @@ export function NuevoCosteo({
           </select>
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-          <input name="cantidad" type="number" step="0.001" defaultValue={1} className="campo" title="Cantidad" />
-          <input name="valor_unitario" type="number" step="0.0001" required placeholder="Valor unit. sin IGV" className="campo" />
+          <div><label className="etiqueta" htmlFor="f-cantidad">Cantidad</label><input id="f-cantidad" name="cantidad" type="number" step="0.001" defaultValue={1} className="campo" title="Cantidad" /></div>
+          <div><label className="etiqueta" htmlFor="f-valor_unitario">Valor unit. sin IGV</label><input id="f-valor_unitario" name="valor_unitario" type="number" step="0.0001" required className="campo" /></div>
           <select name="moneda" className="campo" defaultValue="USD">
             <option value="USD">USD</option>
             <option value="PEN">PEN</option>
           </select>
-          <input name="tipo_cambio" type="number" step="0.0001" defaultValue={1} className="campo" title="Tipo de cambio (soles por dólar)" />
+          <div><label className="etiqueta" htmlFor="f-tipo_cambio">Tipo de cambio (soles por dólar)</label><input id="f-tipo_cambio" name="tipo_cambio" type="number" step="0.0001" defaultValue={1} className="campo" title="Tipo de cambio (soles por dólar)" /></div>
           <select name="sobrecosto_asume" className="campo" defaultValue="">
             <option value="">Sobrecosto lo asume…</option>
             <option value="CLIENTE">Cliente</option>
@@ -173,6 +174,6 @@ export function NuevoCosteo({
           </select>
         </div>
       </Formulario>
-    </details>
+    </Ventana>
   );
 }

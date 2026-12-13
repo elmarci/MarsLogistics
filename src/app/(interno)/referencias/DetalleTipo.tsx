@@ -1,3 +1,5 @@
+import { Plus } from "lucide-react";
+import { Ventana } from "@/components/Ventana";
 import { Formulario, BotonAccion } from "@/components/Formulario";
 import { Campo, Casilla, Rejilla, Selector, AreaTexto, Insignia, Vacio, aInputFechaHora, fecha, fechaHora } from "@/components/ui";
 import type { catalogos } from "@/lib/catalogos";
@@ -97,9 +99,8 @@ export function Dudas({ id, dudas, escribe }: { id: number; dudas: Duda[]; escri
         </ul>
       )}
       {escribe && (
-        <details className="rounded-lg border border-borde p-3">
-          <summary className="cursor-pointer text-sm font-medium text-marca">+ Registrar duda razonable</summary>
-          <Formulario accion={agregarDuda.bind(null, id)} limpiar className="mt-3">
+        <Ventana boton="Registrar duda razonable" titulo="Registrar duda razonable" lado="modal" claseBoton="boton-mini" icono={<Plus className="h-3.5 w-3.5" />}>
+          <Formulario accion={agregarDuda.bind(null, id)} limpiar>
             <Rejilla columnas={4}>
               <Campo name="numero_notificacion" label="N.º notificación" />
               <Campo name="fecha_recepcion" label="Recepción" type="date" />
@@ -108,7 +109,7 @@ export function Dudas({ id, dudas, escribe }: { id: number; dudas: Duda[]; escri
             </Rejilla>
             <AreaTexto name="descripcion" label="Detalle" filas={2} />
           </Formulario>
-        </details>
+        </Ventana>
       )}
     </div>
   );
@@ -206,9 +207,8 @@ export function Unidades({
         </ul>
       )}
       {escribe && (
-        <details className="rounded-lg border border-borde p-3">
-          <summary className="cursor-pointer text-sm font-medium text-marca">+ Asignar unidad</summary>
-          <Formulario accion={agregarUnidad.bind(null, id)} limpiar className="mt-3">
+        <Ventana boton="Asignar unidad" titulo="Asignar unidad de transporte" lado="modal" claseBoton="boton-mini" icono={<Plus className="h-3.5 w-3.5" />}>
+          <Formulario accion={agregarUnidad.bind(null, id)} limpiar>
             <Rejilla columnas={4}>
               <Campo name="placa_tracto" label="Placa tracto" />
               <Campo name="placa_carreta" label="Placa carreta" />
@@ -220,7 +220,7 @@ export function Unidades({
               <Campo name="gre_transportista" label="GRE transportista" />
             </Rejilla>
           </Formulario>
-        </details>
+        </Ventana>
       )}
     </div>
   );
@@ -317,15 +317,14 @@ export function Stock({
         )}
       </div>
       {escribe && (
-        <details className="rounded-lg border border-borde p-3">
-          <summary className="cursor-pointer text-sm text-tenue">Ajuste de inventario</summary>
-          <Formulario accion={ajustarStock.bind(null, id)} limpiar boton="boton-secundario" className="mt-3">
+        <Ventana boton="Ajuste de inventario" titulo="Ajuste de inventario" lado="modal" claseBoton="boton-mini" icono={<Plus className="h-3.5 w-3.5" />}>
+          <Formulario accion={ajustarStock.bind(null, id)} limpiar boton="boton-secundario">
             <div className="grid grid-cols-2 gap-3">
               <input name="bultos" type="number" placeholder="+5 o −3" className="campo" required />
               <input name="observacion" placeholder="Motivo" className="campo" />
             </div>
           </Formulario>
-        </details>
+        </Ventana>
       )}
     </div>
   );

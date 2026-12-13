@@ -1,3 +1,5 @@
+import { Plus } from "lucide-react";
+import { Ventana } from "@/components/Ventana";
 import { BotonAccion, Formulario } from "@/components/Formulario";
 import { Insignia, Vacio, dinero, fecha, type Tono } from "@/components/ui";
 import { cambiarEstadoPago, solicitarPago } from "@/app/(interno)/colaboracion";
@@ -21,7 +23,7 @@ export type SolicitudPago = {
 export const TONO_PAGO: Record<EstadoPago, Tono> = { solicitada: "aviso", aprobada: "acento", rechazada: "alerta", pagada: "apagado" };
 
 export function ListaPagos({ pagos, aprueba, contexto }: { pagos: SolicitudPago[]; aprueba: boolean; contexto?: boolean }) {
-  if (pagos.length === 0) return <Vacio>Sin solicitudes de pago.</Vacio>;
+  if (pagos.length === 0) return <Vacio>Sin solicitudes de pago. Con «Solicitar pago» pides un flete, derechos u otro gasto con su sustento.</Vacio>;
   return (
     <ul className="divide-y divide-borde rounded-lg border border-borde">
       {pagos.map((p) => (
@@ -80,11 +82,10 @@ export function NuevaSolicitud({
   documentos: { value: number; label: string }[];
 }) {
   return (
-    <details className="rounded-lg border border-borde p-3">
-      <summary className="cursor-pointer text-sm font-medium text-marca">Solicitar pago</summary>
-      <Formulario accion={solicitarPago.bind(null, expedienteId, referenciaId)} textoBoton="Enviar a Finanzas" limpiar className="mt-3">
-        <input name="concepto" required placeholder="Concepto (p. ej. derechos de aduana, THC)" className="campo" />
-        <div className="grid gap-3 sm:grid-cols-4">
+    <Ventana boton="Solicitar pago" titulo="Solicitar pago" descripcion="Llega a quien aprueba con el expediente y el sustento." icono={<Plus className="h-4 w-4" />}>
+      <Formulario accion={solicitarPago.bind(null, expedienteId, referenciaId)} textoBoton="Enviar a Finanzas" limpiar>
+        <div><label className="etiqueta" htmlFor="f-concepto">Concepto (p. ej. derechos de aduana, THC)</label><input id="f-concepto" name="concepto" required className="campo" /></div>
+        <div className="grid gap-3 sm:grid-cols-2">
           <select name="proveedor_id" className="campo" defaultValue="">
             <option value="">Proveedor…</option>
             {proveedores.map((p) => (
@@ -93,12 +94,12 @@ export function NuevaSolicitud({
               </option>
             ))}
           </select>
-          <input name="monto" type="number" step="0.01" min="0.01" required placeholder="Monto" className="campo" />
+          <div><label className="etiqueta" htmlFor="f-monto">Monto</label><input id="f-monto" name="monto" type="number" step="0.01" min="0.01" required className="campo" /></div>
           <select name="moneda" className="campo" defaultValue="USD">
             <option value="USD">USD</option>
             <option value="PEN">PEN</option>
           </select>
-          <input name="fecha_limite" type="date" className="campo" title="Pagar antes de" />
+          <div><label className="etiqueta" htmlFor="f-fecha_limite">Pagar antes de</label><input id="f-fecha_limite" name="fecha_limite" type="date" className="campo" title="Pagar antes de" /></div>
         </div>
         <select name="documento_id" className="campo" defaultValue="">
           <option value="">Sustento (documento ya subido)…</option>
@@ -108,8 +109,8 @@ export function NuevaSolicitud({
             </option>
           ))}
         </select>
-        <textarea name="observacion" rows={2} placeholder="Comentario para Finanzas" className="campo" />
+        <div><label className="etiqueta" htmlFor="f-observacion">Comentario para Finanzas</label><textarea id="f-observacion" name="observacion" rows={2} className="campo" /></div>
       </Formulario>
-    </details>
+    </Ventana>
   );
 }

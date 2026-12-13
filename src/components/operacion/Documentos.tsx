@@ -1,4 +1,5 @@
-import { Download, Eye, EyeOff, FileText } from "lucide-react";
+import { Ventana } from "@/components/Ventana";
+import { Download, Eye, EyeOff, FileText, Plus } from "lucide-react";
 import { BotonAccion, Formulario } from "@/components/Formulario";
 import { Insignia, Vacio, fecha, type Tono } from "@/components/ui";
 import { alternarVisibleDocumento, revisarDocumento, subirDocumento } from "@/app/(interno)/colaboracion";
@@ -49,8 +50,9 @@ export function PanelDocumentos({
 
   return (
     <div className="space-y-4">
-      {requeridos.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+          {requeridos.length > 0 && <span className="mr-1 self-center text-xs text-tenue">Requeridos:</span>}
           {requeridos.map((r) => {
             const d = porTipo.get(r.tipo_documento);
             return (
@@ -60,10 +62,33 @@ export function PanelDocumentos({
             );
           })}
         </div>
-      )}
+        {puedeEscribir && (
+          <Ventana claseBoton="boton" boton="Subir documento" titulo="Subir documento" descripcion="Se guarda en este expediente o referencia y queda pendiente de validación." icono={<Plus className="h-4 w-4" />}>
+            <Formulario accion={subirDocumento.bind(null, expedienteId, referenciaId)} textoBoton="Subir" limpiar>
+              <div className="grid gap-3">
+                <select name="tipo_documento" required className="campo" defaultValue="">
+                  <option value="" disabled>
+                    Tipo de documento
+                  </option>
+                  {tipos.map((t) => (
+                    <option key={t.codigo} value={t.codigo}>
+                      {t.nombre}
+                    </option>
+                  ))}
+                </select>
+                <input type="file" name="archivo" required className="campo file:mr-3 file:rounded file:border-0 file:bg-marca-claro file:px-2 file:py-1 file:text-marca" />
+                <div><label className="etiqueta" htmlFor="f-vencimiento">Vencimiento (opcional)</label><input type="date" id="f-vencimiento" name="vencimiento" className="campo" title="Vencimiento (opcional)" /></div>
+              </div>
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" name="visible_cliente" className="h-4 w-4 accent-marca" /> Mostrar al cliente cuando esté validado
+              </label>
+            </Formulario>
+          </Ventana>
+        )}
+      </div>
 
       {documentos.length === 0 ? (
-        <Vacio>Aún no hay documentos.</Vacio>
+        <Vacio>Aún no hay documentos. Usa «Subir documento» para agregar BL, DAM, facturas u otros sustentos.</Vacio>
       ) : (
         <ul className="divide-y divide-borde rounded-lg border border-borde">
           {documentos.map((d) => (
@@ -111,30 +136,6 @@ export function PanelDocumentos({
         </ul>
       )}
 
-      {puedeEscribir && (
-        <details className="rounded-lg border border-borde p-3">
-          <summary className="cursor-pointer text-sm font-medium text-marca">Subir documento</summary>
-          <Formulario accion={subirDocumento.bind(null, expedienteId, referenciaId)} textoBoton="Subir" limpiar className="mt-3">
-            <div className="grid gap-3 sm:grid-cols-3">
-              <select name="tipo_documento" required className="campo" defaultValue="">
-                <option value="" disabled>
-                  Tipo de documento
-                </option>
-                {tipos.map((t) => (
-                  <option key={t.codigo} value={t.codigo}>
-                    {t.nombre}
-                  </option>
-                ))}
-              </select>
-              <input type="file" name="archivo" required className="campo file:mr-3 file:rounded file:border-0 file:bg-marca-claro file:px-2 file:py-1 file:text-marca" />
-              <input type="date" name="vencimiento" className="campo" title="Vencimiento (opcional)" />
-            </div>
-            <label className="flex items-center gap-2 text-sm text-slate-700">
-              <input type="checkbox" name="visible_cliente" className="h-4 w-4 accent-marca" /> Mostrar al cliente cuando esté validado
-            </label>
-          </Formulario>
-        </details>
-      )}
     </div>
   );
 }
