@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Boxes, Calculator, FileText, GitBranch, LayoutDashboard, ListChecks, MessageSquare, Pencil, Plus, Wallet, Zap } from "lucide-react";
+import { Boxes, Calculator, HandCoins, FileText, GitBranch, LayoutDashboard, ListChecks, MessageSquare, Pencil, Plus, Wallet, Zap } from "lucide-react";
 import { Formulario } from "@/components/Formulario";
 import { Pestanas } from "@/components/Pestanas";
 import { Seccion } from "@/components/Seccion";
 import { Ventana } from "@/components/Ventana";
 import { Bitacora, type Comentario } from "@/components/operacion/Bitacora";
+import { Liquidacion, ListaCotizaciones, Rentabilidad, type Cotizacion, type FilaRentabilidad } from "@/components/operacion/Cotizacion";
+import { NuevaCotizacion } from "@/components/operacion/NuevaCotizacion";
 import { NuevoCosteo, ResumenCosteo, TablaCosteo, type LineaCosteo, type Resumen } from "@/components/operacion/Costeo";
 import { PanelDocumentos, type Documento } from "@/components/operacion/Documentos";
 import { ListaPagos, NuevaSolicitud, type SolicitudPago } from "@/components/operacion/Pagos";
@@ -46,7 +48,7 @@ export default async function ExpedientePage({
   const costos = puedeVerCostos(perfil);
 
   // Todo en paralelo: cada consulta es un viaje a Supabase.
-  const [{ data: e }, avances, contenedores, documentos, tareas, comentarios, pagos, costeo, resumen, c, gente, comprobantes, reglas, etapas, servicios] = await Promise.all([
+  const [{ data: e }, avances, contenedores, documentos, tareas, comentarios, pagos, costeo, resumen, c, gente, comprobantes, reglas, etapas, servicios, cotizaciones, rentabilidad] = await Promise.all([
     supabase
       .from("expediente")
       .select("*, cliente:cliente_id(razon_social, nombre_comercial), sede:sede_destino_id(nombre), producto:producto_id(descripcion, es_matpel, numero_onu), responsable:responsable_id(nombre)")
@@ -79,7 +81,7 @@ export default async function ExpedientePage({
     costos
       ? supabase
           .from("movimiento_economico")
-          .select("id, tipo, cantidad, valor_unitario, moneda, tipo_cambio, sobrecosto_asume, estado, concepto:concepto_id(nombre), proveedor:proveedor_id(nombre_corto, razon_social), referencia:referencia_id(codigo)")
+          .select("id, tipo, cantidad, valor_unitario, moneda, tipo_cambio, sobrecosto_asume, causa, estado, concepto:concepto_id(nombre), proveedor:proveedor_id(nombre_corto, razon_social), referencia:referencia_id(codigo)")
           .eq("expediente_id", expedienteId)
           .order("creado_en")
       : Promise.resolve({ data: [] }),
@@ -96,6 +98,14 @@ export default async function ExpedientePage({
     reglasSiguiente(),
     etapasPorTipo(),
     supabase.from("referencia").select("id, ref_transporte(tipo_servicio)").eq("expediente_id", expedienteId),
+    costos
+      ? supabase
+          .from("cotizacion")
+          .select("id, codigo, estado, moneda, fecha, validez, documento_id, observaciones, aceptada_en, cotizacion_linea(id, referencia_id, descripcion, cantidad, precio_unitario, costo_unitario, concepto:concepto_id(nombre))")
+          .eq("expediente_id", expedienteId)
+          .order("creado_en", { ascending: false })
+      : Promise.resolve({ data: [] }),
+    costos ? supabase.from("v_rentabilidad").select("*").eq("expediente_id", expedienteId) : Promise.resolve({ data: [] }),
   ]);
 
   if (!e) notFound();
@@ -125,6 +135,14 @@ export default async function ExpedientePage({
   const tareasAbiertas = listaTareas.filter((t) => t.estado === "pendiente" || t.estado === "en_proceso").length;
   const pagosEnTramite = listaPagos.filter((x) => x.estado === "solicitada" || x.estado === "aprobada").length;
   const icono = (I: typeof Plus) => <I className="h-4 w-4" strokeWidth={1.8} />;
+  const listaCot = (cotizaciones.data ?? []) as unknown as Cotizacion[];
+  const filasRent = (rentabilidad.data ?? []) as FilaRentabilidad[];
+  const nombreConcepto = new Map(c.conceptos.map((x) => [x.value, x.label]));
+  const conSobrecosto = filasRent.filter(
+    (f) => (f.costo_previsto_usd > 0 && f.costo_real_usd > f.costo_previsto_usd + 0.005) ||
+      (f.vendido_usd > 0 && Math.max(f.costo_real_usd, f.costo_previsto_usd + f.sobrecosto_usd) > f.vendido_usd + 0.005),
+  ).length;
+  const aceptada = listaCot.find((x) => x.estado === "aceptada");
 
   const formSuborden = (
     <Formulario accion={agregarReferencia.bind(null, expedienteId)} textoBoton="Crear referencia" limpiar>
@@ -239,7 +257,14 @@ export default async function ExpedientePage({
         <Kpi titulo="Documentos por revisar" valor={porRevisar} tono={observados ? "alerta" : "neutro"} detalle={observados ? `${observados} observados` : undefined} icono={FileText} href="?pestana=documentos" />
         <Kpi titulo="Tareas abiertas" valor={tareasAbiertas} icono={ListChecks} href="?pestana=tareas" />
         {costos && r ? (
-          <Kpi titulo="Margen previsto" valor={dinero(r.margen_proyectado_usd)} tono={r.margen_proyectado_usd < 0 ? "alerta" : "acento"} detalle={`Real: ${dinero(r.margen_real_usd)}`} icono={Calculator} href="?pestana=costos" />
+          <Kpi
+            titulo="Margen previsto"
+            valor={dinero(r.margen_proyectado_usd)}
+            tono={r.margen_proyectado_usd < 0 || conSobrecosto > 0 ? "alerta" : "acento"}
+            detalle={conSobrecosto > 0 ? `${conSobrecosto} concepto(s) con sobrecosto` : aceptada ? `Cotización ${aceptada.codigo} aceptada` : "Sin cotización aceptada"}
+            icono={Calculator}
+            href="?pestana=cotizacion"
+          />
         ) : (
           <Kpi titulo="Pagos en trámite" valor={pagosEnTramite} icono={Wallet} href="?pestana=costos" />
         )}
@@ -319,6 +344,30 @@ export default async function ExpedientePage({
         </ul>
       )}
     </Seccion>
+  );
+
+  const cotizacionPestana = (
+    <div className="space-y-4">
+      <Seccion
+        titulo="Cotización al cliente"
+        icono={HandCoins}
+        extra={
+          escribe && (
+            <Ventana boton="Nueva cotización" titulo="Nueva cotización" descripcion="Por referencia y concepto. Al marcarla aceptada, la venta pasa al costeo previsto." lado="panel" icono={icono(Plus)} claseBoton="boton-mini">
+              <NuevaCotizacion expedienteId={expedienteId} referencias={refs.map((x) => ({ value: x.id, label: `${x.codigo} · ${INFO_TIPO[x.tipo].corto}` }))} conceptos={c.conceptos} />
+            </Ventana>
+          )
+        }
+      >
+        <ListaCotizaciones cotizaciones={listaCot} puedeEscribir={escribe} codigos={codigos} />
+      </Seccion>
+      <Seccion titulo="Vendido contra costo" icono={Calculator}>
+        <Rentabilidad filas={filasRent} codigos={codigos} conceptos={nombreConcepto} expedienteId={expedienteId} puedeEscribir={escribe} />
+      </Seccion>
+      <Seccion titulo={e.estado === "cerrado" ? "Liquidación" : "Liquidación (a la fecha)"}>
+        <Liquidacion filas={filasRent} ventaReal={r?.venta_real_usd ?? 0} />
+      </Seccion>
+    </div>
   );
 
   const costosPestana = (
@@ -448,6 +497,9 @@ export default async function ExpedientePage({
               </Seccion>
             ),
           },
+          ...(costos
+            ? [{ id: "cotizacion", etiqueta: "Cotización", icono: icono(HandCoins), contador: conSobrecosto || undefined, alerta: conSobrecosto > 0, contenido: cotizacionPestana }]
+            : []),
           { id: "costos", etiqueta: costos ? "Costos y pagos" : "Pagos", icono: icono(Wallet), contador: pagosEnTramite, contenido: costosPestana },
         ]}
       />

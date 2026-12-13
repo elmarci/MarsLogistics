@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AlertTriangle, Calculator, Ship, FileText, Info, LayoutDashboard, ListChecks, MessageSquare, Pencil, Route, Settings2, Wallet } from "lucide-react";
+import { AlertTriangle, Calculator, HandCoins, Ship, FileText, Info, LayoutDashboard, ListChecks, MessageSquare, Pencil, Route, Settings2, Wallet } from "lucide-react";
 import { Formulario } from "@/components/Formulario";
 import { Pestanas } from "@/components/Pestanas";
 import { Seccion } from "@/components/Seccion";
 import { Ventana } from "@/components/Ventana";
 import { Bitacora, type Comentario } from "@/components/operacion/Bitacora";
+import { ListaCotizaciones, Rentabilidad, type Cotizacion, type FilaRentabilidad } from "@/components/operacion/Cotizacion";
 import { NuevoCosteo, ResumenCosteo, TablaCosteo, type LineaCosteo, type Resumen } from "@/components/operacion/Costeo";
 import { PanelDocumentos, type Documento, type Requerido } from "@/components/operacion/Documentos";
 import { CambiarEtapa, LineaEtapas, type Paso } from "@/components/operacion/Etapas";
@@ -55,7 +56,7 @@ export default async function ReferenciaPage({
   const tipo = r.tipo as TipoReferencia;
   const exp = r.expediente as { id: number; codigo: string; descripcion: string | null; cliente: { razon_social: string; nombre_comercial: string | null } | null };
 
-  const [todas, historial, detalle, documentos, requeridos, tareas, comentarios, pagos, costeo, resumen, c, gente, hijas, carga] = await Promise.all([
+  const [todas, historial, detalle, documentos, requeridos, tareas, comentarios, pagos, costeo, resumen, c, gente, hijas, carga, cotizaciones, rentabilidad] = await Promise.all([
     etapasPorTipo(),
     supabase.from("referencia_etapa").select("etapa_id, inicio, fin").eq("referencia_id", refId).order("inicio"),
     supabase.from(TABLA[tipo]).select("*").eq("referencia_id", refId).maybeSingle(),
@@ -88,7 +89,7 @@ export default async function ReferenciaPage({
     costos
       ? supabase
           .from("movimiento_economico")
-          .select("id, tipo, cantidad, valor_unitario, moneda, tipo_cambio, sobrecosto_asume, estado, concepto:concepto_id(nombre), proveedor:proveedor_id(nombre_corto, razon_social)")
+          .select("id, tipo, cantidad, valor_unitario, moneda, tipo_cambio, sobrecosto_asume, causa, estado, concepto:concepto_id(nombre), proveedor:proveedor_id(nombre_corto, razon_social)")
           .eq("referencia_id", refId)
           .order("creado_en")
       : Promise.resolve({ data: [] }),
@@ -107,6 +108,14 @@ export default async function ReferenciaPage({
           .neq("estado", "anulada")
           .limit(1)
           .maybeSingle(),
+    costos
+      ? supabase
+          .from("cotizacion")
+          .select("id, codigo, estado, moneda, fecha, validez, documento_id, observaciones, aceptada_en, cotizacion_linea(id, referencia_id, descripcion, cantidad, precio_unitario, costo_unitario, concepto:concepto_id(nombre))")
+          .eq("expediente_id", exp.id)
+          .order("creado_en", { ascending: false })
+      : Promise.resolve({ data: [] }),
+    costos ? supabase.from("v_rentabilidad").select("*").eq("referencia_id", refId) : Promise.resolve({ data: [] }),
   ]);
 
   const etapas = todas[tipo];
@@ -279,6 +288,22 @@ export default async function ReferenciaPage({
       )}>
         <ListaPagos pagos={listaPagos} aprueba={perfil.rol === "finanzas"} />
       </Seccion>
+      {costos && (
+        <Seccion titulo="Lo cotizado al cliente" icono={HandCoins}>
+          <ListaCotizaciones cotizaciones={(cotizaciones.data ?? []) as unknown as Cotizacion[]} puedeEscribir={false} codigos={new Map([[refId, r.codigo]])} soloReferencia={refId} />
+        </Seccion>
+      )}
+      {costos && (
+        <Seccion titulo="Vendido contra costo" icono={Calculator}>
+          <Rentabilidad
+            filas={(rentabilidad.data ?? []) as FilaRentabilidad[]}
+            codigos={new Map([[refId, r.codigo]])}
+            conceptos={new Map(c.conceptos.map((x) => [x.value, x.label]))}
+            expedienteId={exp.id}
+            puedeEscribir={escribe}
+          />
+        </Seccion>
+      )}
       {costos && (
         <Seccion titulo="Costeo de la referencia" icono={Calculator} extra={escribe && <NuevoCosteo expedienteId={exp.id} referenciaId={refId} conceptos={c.conceptos} proveedores={c.proveedores} />}>
           <div className="space-y-4">

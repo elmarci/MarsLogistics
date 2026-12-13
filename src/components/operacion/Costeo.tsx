@@ -12,6 +12,7 @@ export type LineaCosteo = {
   moneda: "USD" | "PEN";
   tipo_cambio: number;
   sobrecosto_asume: string | null;
+  causa?: string | null;
   estado: string;
   concepto: { nombre: string } | null;
   proveedor: { nombre_corto: string | null; razon_social: string } | null;
@@ -91,6 +92,7 @@ export function TablaCosteo({ lineas, puedeEscribir }: { lineas: LineaCosteo[]; 
                   <p className="text-xs text-tenue">
                     {ETIQUETA[l.tipo]}
                     {l.sobrecosto_asume && ` · asume ${l.sobrecosto_asume}`}
+                    {l.causa && ` · ${l.causa}`}
                     {l.proveedor && ` · ${l.proveedor.nombre_corto ?? l.proveedor.razon_social}`}
                     {l.referencia && <span className="codigo ml-1">{l.referencia.codigo}</span>}
                   </p>
@@ -159,7 +161,7 @@ export function NuevoCosteo({
             ))}
           </select>
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3">
           <div><label className="etiqueta" htmlFor="f-cantidad">Cantidad</label><input id="f-cantidad" name="cantidad" type="number" step="0.001" defaultValue={1} className="campo" title="Cantidad" /></div>
           <div><label className="etiqueta" htmlFor="f-valor_unitario">Valor unit. sin IGV</label><input id="f-valor_unitario" name="valor_unitario" type="number" step="0.0001" required className="campo" /></div>
           <select name="moneda" className="campo" defaultValue="USD">
@@ -172,6 +174,10 @@ export function NuevoCosteo({
             <option value="CLIENTE">Cliente</option>
             <option value="MAC">MAC</option>
           </select>
+        </div>
+        <div>
+          <label className="etiqueta" htmlFor="f-causa">Causa (si es sobrecosto)</label>
+          <input id="f-causa" name="causa" placeholder="p. ej. demora de la nave, almacenaje extra" className="campo" />
         </div>
       </Formulario>
     </Ventana>

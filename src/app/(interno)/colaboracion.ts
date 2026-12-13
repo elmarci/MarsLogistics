@@ -196,6 +196,7 @@ const esquemaCosto = z.object({
   moneda: z.enum(["USD", "PEN"]),
   tipo_cambio: z.preprocess((v) => v ?? 1, z.coerce.number().positive()),
   igv: numero,
+  causa: texto,
 });
 
 export async function registrarCosteo(

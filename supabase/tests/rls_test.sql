@@ -178,6 +178,27 @@ select pg_temp.verificar((select total from comprobante where numero = '123') = 
 select pg_temp.verificar((select detraccion_monto_pen from comprobante where numero = '123') = 94, 'detracción 4% en soles redondeada');
 select pg_temp.verificar((select round(costo_real_usd, 2) from v_costeo where referencia_id is not null and costo_real_usd > 0) = 540.54,
                          'costo real por referencia en USD (sin IGV)');
+-- Cotización: al aceptarla, la venta y el costo estimado pasan al costeo previsto
+insert into cotizacion (expediente_id) select id from expediente where descripcion = 'Cianuro China';
+select pg_temp.verificar((select codigo from cotizacion) = 'COT' || to_char(now() at time zone 'America/Lima', 'YY') || '0001', 'código COT correlativo');
+insert into cotizacion_linea (cotizacion_id, referencia_id, concepto_id, cantidad, precio_unitario, costo_unitario)
+  select c.id, (select id from referencia where tipo = 'TRANSPORTE' and not visible_cliente), (select min(id) from concepto), 2, 800, 250
+  from cotizacion c;
+update cotizacion set estado = 'aceptada';
+select pg_temp.verificar((select count(*) from movimiento_economico where cotizacion_linea_id is not null) = 2, 'aceptar crea venta y costo previstos');
+select pg_temp.verificar((select sum(vendido_usd) from v_rentabilidad where referencia_id = (select id from referencia where tipo = 'TRANSPORTE' and not visible_cliente)) = 1600,
+                         'vendido por referencia');
+do $$ begin
+  update cotizacion_linea set precio_unitario = 1;
+  raise exception 'no debió permitir';
+exception when others then
+  if sqlerrm not like 'La cotización ya fue aceptada%' then raise; end if;
+end $$;
+select pg_temp.verificar(true, 'una cotización aceptada no se modifica');
+update cotizacion set estado = 'borrador';
+select pg_temp.verificar((select count(*) from movimiento_economico where cotizacion_linea_id is not null and estado = 'anulado') = 2, 'volver a borrador anula lo previsto');
+update cotizacion set estado = 'aceptada';
+
 insert into comprobante (sentido, tipo, serie, cliente_id, expediente_id, moneda)
   select 'EMITIDO', 'FACTURA', 'F001', e.cliente_id, e.id, 'USD' from expediente e where e.descripcion = 'Cianuro China';
 insert into comprobante_linea (comprobante_id, descripcion, valor_unitario)
@@ -213,4 +234,5 @@ select pg_temp.verificar((select count(*) from v_registro_contable) = 3, 'regist
 
 set request.jwt.claim.sub = '00000000-0000-0000-0000-000000000002';
 select pg_temp.verificar((select count(*) from comprobante) = 0, 'cliente NO ve comprobantes');
+select pg_temp.verificar((select count(*) from cotizacion) = 0, 'cliente NO ve cotizaciones');
 reset role;
