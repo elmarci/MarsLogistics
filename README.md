@@ -65,6 +65,8 @@ Los permisos los aplica la base de datos (RLS), no solo la app. Ver `supabase/mi
 2. Variables de entorno (ver `.env.example`): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
    `SUPABASE_SERVICE_ROLE_KEY` y `NEXT_PUBLIC_SITE_URL`.
 3. Generar el dominio público y ponerlo también como *Site URL* en Supabase.
+4. Opcional, documentos en SharePoint/OneDrive: variables `MS_*` de `.env.example` y pasos en
+   [`docs/documentos_sharepoint.md`](docs/documentos_sharepoint.md). Sin ellas los archivos van a Supabase Storage.
 
 ### Desarrollo local
 ```bash

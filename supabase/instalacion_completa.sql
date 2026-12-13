@@ -1624,6 +1624,18 @@ create policy comprobante_escritura on comprobante for all using (puede_ver_cost
 create policy comprobante_linea_escritura on comprobante_linea for all using (puede_ver_costos()) with check (puede_ver_costos());
 create policy pago_comprobante_escritura on pago_comprobante for all using (puede_aprobar_pagos()) with check (puede_aprobar_pagos());
 
+-- ===================== migrations/20261213000005_documentos_onedrive.sql =====================
+-- MarsLogistics · Los archivos de `documento` pueden vivir en Supabase Storage o en
+-- SharePoint/OneDrive de la empresa (Microsoft Graph). Se puede ejecutar sobre una base
+-- ya instalada: no borra datos.
+alter table documento add column if not exists almacen_archivo text not null default 'supabase';
+alter table documento add column if not exists archivo_id text;   -- id del archivo en OneDrive
+do $$ begin
+  alter table documento add constraint documento_almacen_valido check (almacen_archivo in ('supabase', 'onedrive'));
+exception when duplicate_object then null;
+end $$;
+comment on column documento.ruta_storage is 'Ruta del archivo: en el bucket "documentos" o dentro de la biblioteca de OneDrive';
+
 -- ===================== migrations/20261213000006_automatizacion.sql =====================
 -- Fase B: plantillas de hitos (responsable y tarea sugerida por etapa) y reglas de paso siguiente.
 -- Idempotente: se puede ejecutar sobre una base ya instalada sin borrar datos.
