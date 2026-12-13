@@ -23,9 +23,9 @@ export async function actualizarSesion(request: NextRequest) {
     },
   );
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Refresca la sesión si venció y valida el token (localmente con claves asimétricas).
+  const { data } = await supabase.auth.getClaims();
+  const user = data?.claims.sub;
 
   const publica = RUTAS_PUBLICAS.some((r) => request.nextUrl.pathname.startsWith(r));
   if (!user && !publica) {

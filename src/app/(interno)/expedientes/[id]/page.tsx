@@ -36,14 +36,13 @@ export default async function ExpedientePage({ params }: { params: Promise<{ id:
   const escribe = puedeEscribir(perfil);
   const costos = puedeVerCostos(perfil);
 
-  const { data: e } = await supabase
-    .from("expediente")
-    .select("*, cliente:cliente_id(razon_social, nombre_comercial), sede:sede_destino_id(nombre), producto:producto_id(descripcion, es_matpel, numero_onu), responsable:responsable_id(nombre)")
-    .eq("id", expedienteId)
-    .maybeSingle();
-  if (!e) notFound();
-
-  const [avances, contenedores, documentos, tareas, comentarios, pagos, costeo, resumen, c, gente, comprobantes] = await Promise.all([
+  // Todo en paralelo: cada consulta es un viaje a Supabase.
+  const [{ data: e }, avances, contenedores, documentos, tareas, comentarios, pagos, costeo, resumen, c, gente, comprobantes] = await Promise.all([
+    supabase
+      .from("expediente")
+      .select("*, cliente:cliente_id(razon_social, nombre_comercial), sede:sede_destino_id(nombre), producto:producto_id(descripcion, es_matpel, numero_onu), responsable:responsable_id(nombre)")
+      .eq("id", expedienteId)
+      .maybeSingle(),
     supabase.from("v_referencia_avance").select("*").eq("expediente_id", expedienteId).order("codigo"),
     supabase.from("contenedor").select("*").eq("expediente_id", expedienteId).order("numero"),
     supabase
@@ -86,6 +85,8 @@ export default async function ExpedientePage({ params }: { params: Promise<{ id:
           .order("fecha_emision", { ascending: false })
       : Promise.resolve({ data: [] }),
   ]);
+
+  if (!e) notFound();
 
   const refs = (avances.data ?? []) as Avance[];
   const codigos = new Map(refs.map((r) => [r.id, r.codigo]));
