@@ -14,6 +14,7 @@ import {
   Package,
   Radar,
   Receipt,
+  Settings,
   Truck,
   Users,
   Wallet,
@@ -34,6 +35,7 @@ const ICONOS = {
   proveedores: Truck,
   productos: Package,
   usuarios: Users,
+  ajustes: Settings,
 } satisfies Record<string, LucideIcon>;
 
 const CORTO: Record<string, string> = { "/": "Torre", "/tareas": "Tareas", "/notificaciones": "Avisos" };

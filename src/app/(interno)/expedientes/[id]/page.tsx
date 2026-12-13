@@ -13,7 +13,7 @@ import { ListaTareas, NuevaTarea, type Tarea } from "@/components/operacion/Tare
 import { Dato, Encabezado, IconoTipo, Insignia, Kpi, Vacio, dinero, fecha } from "@/components/ui";
 import { exigirInterno, puedeEscribir, puedeVerCostos } from "@/lib/auth";
 import { catalogos } from "@/lib/catalogos";
-import { equipo, type Avance } from "@/lib/operacion";
+import { equipo, etapasPorTipo, reglasSiguiente, sugerirSiguientes, type Avance, type RefBreve } from "@/lib/operacion";
 import { crearClienteServidor } from "@/lib/supabase/server";
 import { ETIQUETA_ESTADO_EXPEDIENTE, INFO_TIPO, TIPOS_REFERENCIA, TIPOS_SERVICIO_TRANSPORTE, type EstadoExpediente } from "@/lib/tipos";
 import { actualizarExpediente, agregarContenedores, agregarReferencia, cambiarEstadoContenedor } from "../actions";
@@ -46,7 +46,7 @@ export default async function ExpedientePage({
   const costos = puedeVerCostos(perfil);
 
   // Todo en paralelo: cada consulta es un viaje a Supabase.
-  const [{ data: e }, avances, contenedores, documentos, tareas, comentarios, pagos, costeo, resumen, c, gente, comprobantes] = await Promise.all([
+  const [{ data: e }, avances, contenedores, documentos, tareas, comentarios, pagos, costeo, resumen, c, gente, comprobantes, reglas, etapas, servicios] = await Promise.all([
     supabase
       .from("expediente")
       .select("*, cliente:cliente_id(razon_social, nombre_comercial), sede:sede_destino_id(nombre), producto:producto_id(descripcion, es_matpel, numero_onu), responsable:responsable_id(nombre)")
@@ -93,6 +93,9 @@ export default async function ExpedientePage({
           .eq("expediente_id", expedienteId)
           .order("fecha_emision", { ascending: false })
       : Promise.resolve({ data: [] }),
+    reglasSiguiente(),
+    etapasPorTipo(),
+    supabase.from("referencia").select("id, ref_transporte(tipo_servicio)").eq("expediente_id", expedienteId),
   ]);
 
   if (!e) notFound();
@@ -101,14 +104,12 @@ export default async function ExpedientePage({
   const codigos = new Map(refs.map((r) => [r.id, r.codigo]));
   const docs = (documentos.data ?? []) as unknown as Documento[];
 
-  // Automatización: con levante y sin almacenaje o retiro, se sugiere crearlos ya vinculados.
-  const aduana = refs.find((r) => r.tipo === "ADUANA" && r.estado !== "anulada");
-  const conLevante = aduana && (aduana.etapa_orden ?? 0) >= 7;
-  const sugerencias: { tipo: string; texto: string; origen: number; servicio?: string }[] = [];
-  if (conLevante && !refs.some((r) => r.tipo === "TRANSPORTE"))
-    sugerencias.push({ tipo: "TRANSPORTE", texto: "Retiro de puerto", origen: aduana.id, servicio: "RETIRO_PUERTO" });
-  if (conLevante && !refs.some((r) => r.tipo === "ALMACENAJE"))
-    sugerencias.push({ tipo: "ALMACENAJE", texto: "Ingreso a almacén", origen: aduana.id });
+  // Automatización: según las reglas de paso siguiente (configurables en Ajustes).
+  const servicio = new Map(
+    (servicios.data ?? []).map((x) => [x.id, (x.ref_transporte as unknown as { tipo_servicio: string } | null)?.tipo_servicio ?? null]),
+  );
+  const breves: RefBreve[] = refs.map((x) => ({ id: x.id, codigo: x.codigo, tipo: x.tipo, estado: x.estado, etapa_orden: x.etapa_orden, tipo_servicio: servicio.get(x.id) ?? null }));
+  const sugerencias = sugerirSiguientes(breves, reglas, etapas, (contenedores.data ?? []).length > 0);
 
   const cliente = e.cliente as { razon_social: string; nombre_comercial: string | null } | null;
   const producto = e.producto as { descripcion: string; es_matpel: boolean; numero_onu: string | null } | null;
@@ -196,21 +197,23 @@ export default async function ExpedientePage({
   );
 
   const sugerenciasBloque = escribe && sugerencias.length > 0 && (
-    <div className="rounded-lg border border-marca/40 bg-marca-claro p-3">
-      <p className="mb-2 flex items-center gap-2 text-sm font-medium text-marca">
-        <Zap className="h-4 w-4" /> {aduana?.codigo} ya tiene levante. Siguiente paso sugerido:
-      </p>
-      <div className="flex flex-wrap gap-2">
-        {sugerencias.map((s) => (
-          <Formulario key={s.tipo} accion={agregarReferencia.bind(null, expedienteId)} textoBoton={`Crear ${INFO_TIPO[s.tipo as keyof typeof INFO_TIPO].prefijo}: ${s.texto}`} boton="boton-mini">
-            <input type="hidden" name="tipo" value={s.tipo} />
-            <input type="hidden" name="referencia_origen_id" value={s.origen} />
-            <input type="hidden" name="descripcion" value={s.texto} />
-            {s.servicio && <input type="hidden" name="tipo_servicio" value={s.servicio} />}
-            {s.servicio && <input type="hidden" name="origen" value="Puerto del Callao" />}
+    <div className="space-y-2 rounded-lg border border-marca/40 bg-marca-claro p-3">
+      {sugerencias.map((s) => (
+        <div key={`${s.regla.id}-${s.origen.id}`} className="flex flex-wrap items-center justify-between gap-2">
+          <p className="flex items-center gap-2 text-sm text-marca">
+            <Zap className="h-4 w-4 shrink-0" />
+            <span>
+              <span className="codigo font-medium">{s.origen.codigo}</span> llegó a «{s.etapa}». Siguiente paso: {s.regla.descripcion}
+            </span>
+          </p>
+          <Formulario accion={agregarReferencia.bind(null, expedienteId)} textoBoton={`Crear ${INFO_TIPO[s.regla.tipo_sugerido].prefijo}`} boton="boton-mini">
+            <input type="hidden" name="tipo" value={s.regla.tipo_sugerido} />
+            <input type="hidden" name="referencia_origen_id" value={s.origen.id} />
+            <input type="hidden" name="descripcion" value={s.regla.descripcion} />
+            {s.regla.tipo_servicio && <input type="hidden" name="tipo_servicio" value={s.regla.tipo_servicio} />}
           </Formulario>
-        ))}
-      </div>
+        </div>
+      ))}
     </div>
   );
 

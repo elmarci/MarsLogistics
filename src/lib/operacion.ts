@@ -45,3 +45,46 @@ export type Avance = {
 
 export const demorada = (a: Pick<Avance, "estado" | "horas_estandar" | "horas_en_etapa">) =>
   a.estado === "activa" && a.horas_estandar !== null && (a.horas_en_etapa ?? 0) > a.horas_estandar;
+
+// Reglas de paso siguiente: cuando una referencia llega a cierta etapa se sugiere crear otra.
+export type Regla = {
+  id: number;
+  tipo_origen: TipoReferencia;
+  etapa_codigo: string;
+  tipo_sugerido: TipoReferencia;
+  descripcion: string;
+  tipo_servicio: string | null;
+  activo: boolean;
+};
+export type RefBreve = { id: number; codigo: string; tipo: TipoReferencia; estado: string; etapa_orden: number | null; tipo_servicio: string | null };
+export type Sugerencia = { origen: RefBreve; etapa: string; regla: Regla };
+
+export async function reglasSiguiente(soloActivas = true): Promise<Regla[]> {
+  const supabase = await crearClienteServidor();
+  let q = supabase.from("regla_siguiente").select("*").order("tipo_origen").order("id");
+  if (soloActivas) q = q.eq("activo", true);
+  const { data } = await q;
+  return (data ?? []) as Regla[];
+}
+
+export function sugerirSiguientes(
+  refs: RefBreve[],
+  reglas: Regla[],
+  etapas: Record<TipoReferencia, Etapa[]>,
+  hayContenedores: boolean,
+): Sugerencia[] {
+  const vivas = refs.filter((r) => r.estado !== "anulada");
+  const salida: Sugerencia[] = [];
+  for (const regla of reglas) {
+    const etapa = etapas[regla.tipo_origen]?.find((e) => e.codigo === regla.etapa_codigo);
+    if (!etapa) continue;
+    if (regla.tipo_servicio === "DEVOLUCION_VACIO" && !hayContenedores) continue;
+    const yaExiste = vivas.some(
+      (x) => x.tipo === regla.tipo_sugerido && (regla.tipo_servicio ? x.tipo_servicio === regla.tipo_servicio : true),
+    );
+    if (yaExiste) continue;
+    const origen = vivas.find((r) => r.tipo === regla.tipo_origen && (r.etapa_orden ?? 0) >= etapa.orden);
+    if (origen) salida.push({ origen, etapa: etapa.nombre, regla });
+  }
+  return salida;
+}

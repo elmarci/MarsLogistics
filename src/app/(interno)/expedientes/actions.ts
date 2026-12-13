@@ -34,11 +34,13 @@ export async function crearExpediente(_: ResultadoAccion, formData: FormData): P
   // Referencias marcadas al crear: nacen ya amarradas al expediente.
   const tipos = TIPOS_REFERENCIA.filter((t) => formData.get(`ref_${t}`) === "on");
   if (tipos.length) {
-    const { error: e2 } = await supabase.from("referencia").insert(
-      tipos.map((tipo) => ({ expediente_id: data.id, tipo, responsable_id: v.datos.responsable_id })),
-    );
+    const { data: creadas, error: e2 } = await supabase
+      .from("referencia")
+      .insert(tipos.map((tipo) => ({ expediente_id: data.id, tipo, responsable_id: v.datos.responsable_id })))
+      .select("id, tipo");
     if (e2) return { error: mensajeError(e2) };
     await crearDetalles(data.id);
+    await Promise.all((creadas ?? []).map((r) => heredarDatos(data.id, r.id, r.tipo, {})));
   }
   redirect(`/expedientes/${data.id}`);
 }
@@ -100,14 +102,54 @@ export async function agregarReferencia(expedienteId: number, _: ResultadoAccion
     .single();
   if (error) return { error: mensajeError(error) };
   await crearDetalles(expedienteId);
-  if (ref.tipo === "TRANSPORTE" && (tipo_servicio || origen || destino)) {
-    await supabase
-      .from("ref_transporte")
-      .update({ tipo_servicio: tipo_servicio ?? "DISTRIBUCION", origen, destino })
-      .eq("referencia_id", data.id);
-  }
+  await heredarDatos(expedienteId, data.id, ref.tipo, { tipo_servicio, origen, destino });
   revalidatePath(`/expedientes/${expedienteId}`);
   return { ok: `${data.codigo} creada.` };
+}
+
+// Lo que ya se sabe del expediente y de su carga se copia a la nueva referencia para no digitarlo dos veces.
+async function heredarDatos(
+  expedienteId: number,
+  referenciaId: number,
+  tipo: (typeof TIPOS_REFERENCIA)[number],
+  dados: { tipo_servicio?: string | null; origen?: string | null; destino?: string | null },
+) {
+  if (tipo !== "TRANSPORTE" && tipo !== "ALMACENAJE") return;
+  const supabase = await crearClienteServidor();
+  const [{ data: exp }, { data: carga }] = await Promise.all([
+    supabase.from("expediente").select("bultos, producto_id, sede_destino_id, sede:sede_destino_id(nombre)").eq("id", expedienteId).single(),
+    supabase
+      .from("referencia")
+      .select("ref_carga(puerto_destino, terminal:terminal_id(nombre_corto, razon_social))")
+      .eq("expediente_id", expedienteId)
+      .in("tipo", ["CARGA_MARITIMA", "CARGA_AEREA"])
+      .neq("estado", "anulada")
+      .limit(1)
+      .maybeSingle(),
+  ]);
+  if (!exp) return;
+  if (tipo === "ALMACENAJE") {
+    await supabase
+      .from("ref_almacenaje")
+      .update({ producto_id: exp.producto_id, bultos_inicial: exp.bultos ?? 0 })
+      .eq("referencia_id", referenciaId);
+    return;
+  }
+  const c = (carga?.ref_carga as unknown as { puerto_destino: string | null; terminal: { nombre_corto: string | null; razon_social: string } | null } | null) ?? null;
+  const terminal = c?.terminal ? (c.terminal.nombre_corto ?? c.terminal.razon_social) : null;
+  const sede = (exp.sede as unknown as { nombre: string } | null)?.nombre ?? null;
+  const servicio = dados.tipo_servicio ?? "DISTRIBUCION";
+  const origenPorDefecto = servicio === "RETIRO_PUERTO" ? (terminal ?? (c?.puerto_destino ? `Puerto ${c.puerto_destino}` : null)) : null;
+  await supabase
+    .from("ref_transporte")
+    .update({
+      tipo_servicio: servicio,
+      origen: dados.origen ?? origenPorDefecto,
+      destino: dados.destino ?? (servicio === "DEVOLUCION_VACIO" ? null : sede),
+      sede_destino_id: servicio === "DEVOLUCION_VACIO" ? null : exp.sede_destino_id,
+      bultos: exp.bultos,
+    })
+    .eq("referencia_id", referenciaId);
 }
 
 export async function agregarContenedores(expedienteId: number, _: ResultadoAccion, formData: FormData): Promise<ResultadoAccion> {

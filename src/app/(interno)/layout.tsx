@@ -33,7 +33,11 @@ export default async function LayoutInterno({ children }: { children: React.Reac
     { href: "/proveedores", label: "Proveedores", icono: "proveedores", grupo: "Maestros" },
     { href: "/productos", label: "Productos", icono: "productos", grupo: "Maestros" },
   ];
-  if (perfil.rol === "admin") items.push({ href: "/usuarios", label: "Usuarios", icono: "usuarios", grupo: "Maestros" });
+  if (perfil.rol === "admin")
+    items.push(
+      { href: "/usuarios", label: "Usuarios", icono: "usuarios", grupo: "Maestros" },
+      { href: "/ajustes", label: "Ajustes", icono: "ajustes", grupo: "Maestros" },
+    );
 
   return (
     <div className="min-h-screen md:flex">

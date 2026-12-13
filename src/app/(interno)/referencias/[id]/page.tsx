@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AlertTriangle, Calculator, FileText, Info, LayoutDashboard, ListChecks, MessageSquare, Pencil, Route, Settings2, Wallet } from "lucide-react";
+import { AlertTriangle, Calculator, Ship, FileText, Info, LayoutDashboard, ListChecks, MessageSquare, Pencil, Route, Settings2, Wallet } from "lucide-react";
 import { Formulario } from "@/components/Formulario";
 import { Pestanas } from "@/components/Pestanas";
 import { Seccion } from "@/components/Seccion";
@@ -11,7 +11,7 @@ import { PanelDocumentos, type Documento, type Requerido } from "@/components/op
 import { CambiarEtapa, LineaEtapas, type Paso } from "@/components/operacion/Etapas";
 import { ListaPagos, NuevaSolicitud, type SolicitudPago } from "@/components/operacion/Pagos";
 import { ListaTareas, NuevaTarea, type Tarea } from "@/components/operacion/Tareas";
-import { AreaTexto, Casilla, Dato, Encabezado, IconoTipo, Insignia, Selector } from "@/components/ui";
+import { AreaTexto, Casilla, Dato, Encabezado, IconoTipo, Insignia, Selector, fecha } from "@/components/ui";
 import { exigirInterno, puedeEscribir, puedeVerCostos } from "@/lib/auth";
 import { catalogos } from "@/lib/catalogos";
 import { equipo, etapasPorTipo } from "@/lib/operacion";
@@ -55,7 +55,7 @@ export default async function ReferenciaPage({
   const tipo = r.tipo as TipoReferencia;
   const exp = r.expediente as { id: number; codigo: string; descripcion: string | null; cliente: { razon_social: string; nombre_comercial: string | null } | null };
 
-  const [todas, historial, detalle, documentos, requeridos, tareas, comentarios, pagos, costeo, resumen, c, gente, hijas] = await Promise.all([
+  const [todas, historial, detalle, documentos, requeridos, tareas, comentarios, pagos, costeo, resumen, c, gente, hijas, carga] = await Promise.all([
     etapasPorTipo(),
     supabase.from("referencia_etapa").select("etapa_id, inicio, fin").eq("referencia_id", refId).order("inicio"),
     supabase.from(TABLA[tipo]).select("*").eq("referencia_id", refId).maybeSingle(),
@@ -96,6 +96,17 @@ export default async function ReferenciaPage({
     catalogos(),
     equipo(),
     supabase.from("referencia").select("id, codigo, tipo").eq("referencia_origen_id", refId).order("codigo"),
+    // Datos de la carga del mismo expediente, para no volver a digitarlos en aduana, transporte o almacén.
+    tipo === "CARGA_MARITIMA" || tipo === "CARGA_AEREA"
+      ? Promise.resolve({ data: null })
+      : supabase
+          .from("referencia")
+          .select("id, codigo, ref_carga(mbl, hbl, nave_viaje, condicion, puerto_origen, puerto_destino, eta, fecha_llegada, terminal:terminal_id(nombre_corto, razon_social))")
+          .eq("expediente_id", exp.id)
+          .in("tipo", ["CARGA_MARITIMA", "CARGA_AEREA"])
+          .neq("estado", "anulada")
+          .limit(1)
+          .maybeSingle(),
   ]);
 
   const etapas = todas[tipo];
@@ -172,6 +183,37 @@ export default async function ReferenciaPage({
   const pagosEnTramite = listaPagos.filter((x) => x.estado === "solicitada" || x.estado === "aprobada").length;
   const icono = (I: typeof Pencil) => <I className="h-4 w-4" strokeWidth={1.8} />;
   const prov = r.proveedor as { nombre_corto: string | null; razon_social: string } | null;
+
+  type Carga = {
+    mbl: string | null; hbl: string | null; nave_viaje: string | null; condicion: string; puerto_origen: string | null;
+    puerto_destino: string | null; eta: string | null; fecha_llegada: string | null;
+    terminal: { nombre_corto: string | null; razon_social: string } | null;
+  };
+  const cg = carga.data as { id: number; codigo: string; ref_carga: Carga | null } | null;
+  const dc = cg?.ref_carga ?? null;
+  const herencia = cg && dc && (
+    <Seccion
+      titulo="Datos de la carga"
+      icono={Ship}
+      extra={
+        <Link href={`/referencias/${cg.id}?pestana=operacion`} className="codigo text-xs text-marca hover:underline">
+          {cg.codigo}
+        </Link>
+      }
+    >
+      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Dato titulo="BL / guía master" valor={dc.mbl} mono />
+        <Dato titulo="BL / guía hija" valor={dc.hbl} mono />
+        <Dato titulo="Nave / viaje" valor={dc.nave_viaje} />
+        <Dato titulo="Condición" valor={dc.condicion} />
+        <Dato titulo="Origen" valor={dc.puerto_origen} />
+        <Dato titulo="Destino" valor={dc.puerto_destino} />
+        <Dato titulo="Terminal" valor={dc.terminal ? (dc.terminal.nombre_corto ?? dc.terminal.razon_social) : null} />
+        <Dato titulo="Llegada" valor={fecha(dc.fecha_llegada ?? dc.eta)} />
+      </dl>
+      <p className="mt-3 text-xs text-tenue">Se leen de la referencia de carga; si cambian allá, se actualizan aquí.</p>
+    </Seccion>
+  );
 
   const resumenPestana = (
     <div className="space-y-4">
@@ -293,7 +335,12 @@ export default async function ReferenciaPage({
             id: "operacion",
             etiqueta: "Operación",
             icono: icono(Settings2),
-            contenido: <Seccion titulo="Datos de la operación" icono={Settings2}>{especifico}</Seccion>,
+            contenido: (
+              <div className="space-y-4">
+                {herencia}
+                <Seccion titulo="Datos de la operación" icono={Settings2}>{especifico}</Seccion>
+              </div>
+            ),
           },
           {
             id: "documentos",

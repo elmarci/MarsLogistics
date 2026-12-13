@@ -99,6 +99,19 @@ select pg_temp.verificar((select validado_por from documento where tipo_document
                          = '00000000-0000-0000-0000-000000000001', 'validación registra quién validó');
 select pg_temp.verificar((select count(*) from v_alerta where tipo = 'tarea_vencida') = 1, 'alerta de tarea vencida');
 
+-- Automatización: tarea sugerida al entrar a la etapa y reglas de paso siguiente
+select pg_temp.verificar((select count(*) from tarea t join referencia r on r.id = t.referencia_id
+  where r.tipo = 'ADUANA' and t.titulo = 'Revisar documentos para el borrador de DAM'
+    and t.asignado_a = '00000000-0000-0000-0000-000000000004'
+    and t.vence_en between now() + interval '23 hours' and now() + interval '25 hours') = 1,
+  'tarea sugerida al entrar a la etapa, con responsable y plazo');
+select pg_temp.verificar((select count(*) from regla_siguiente where tipo_origen = 'ADUANA') = 2, 'operaciones lee reglas de paso siguiente');
+do $$ begin
+  update regla_siguiente set activo = false;
+  if exists (select 1 from regla_siguiente where not activo) then raise exception 'no debió permitir'; end if;
+end $$;
+select pg_temp.verificar(true, 'operaciones no edita reglas');
+
 -- Pagos: operaciones solicita pero no aprueba
 insert into solicitud_pago (expediente_id, concepto, monto, moneda, estado)
   select id, 'Derechos', 500, 'USD', 'aprobada' from expediente where descripcion = 'Cianuro China';
@@ -113,7 +126,7 @@ select pg_temp.verificar(true, 'operaciones no aprueba pagos');
 
 -- ---------- Finanzas ----------
 set request.jwt.claim.sub = '00000000-0000-0000-0000-000000000004';
-select pg_temp.verificar((select count(*) from notificacion where titulo like 'Nueva tarea%') = 1, 'aviso de tarea asignada');
+select pg_temp.verificar((select count(*) from notificacion where titulo = 'Nueva tarea: Pedir BL') = 1, 'aviso de tarea asignada');
 select pg_temp.verificar((select count(*) from notificacion where titulo like '%te mencionó%') = 1, 'aviso de mención');
 select pg_temp.verificar((select count(*) from notificacion where titulo like 'Pago por aprobar%') = 1, 'aviso de pago por aprobar');
 select pg_temp.verificar((select count(*) from notificacion where titulo like '%con levante') = 1, 'aviso de levante');
