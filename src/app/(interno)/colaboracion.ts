@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { conZonaLima, id, mensajeError, numero, texto, uuid, validar, type ResultadoAccion } from "@/lib/acciones";
+import { borrarArchivo, guardarArchivo, type ArchivoGuardado } from "@/lib/archivos";
 import { crearClienteServidor } from "@/lib/supabase/server";
 
 // Documentos, tareas, bitácora, pagos, costeo y avisos: comunes a expedientes y referencias.
@@ -25,25 +26,34 @@ export async function subirDocumento(
   const visible = formData.get("visible_cliente") === "on";
 
   const supabase = await crearClienteServidor();
-  const limpio = archivo.name.normalize("NFD").replace(/[^\w.\-]+/g, "_").slice(-120);
-  const ruta = `${expedienteId}/${referenciaId ?? "general"}/${Date.now()}-${limpio}`;
-  const { error: eSubida } = await supabase.storage
-    .from("documentos")
-    .upload(ruta, archivo, { contentType: archivo.type || "application/octet-stream" });
-  if (eSubida) return { error: `No se pudo subir el archivo: ${eSubida.message}` };
+  // Carpetas legibles: <EXP>/<referencia o General>, así el equipo también las encuentra en OneDrive.
+  const [{ data: exp }, { data: ref }] = await Promise.all([
+    supabase.from("expediente").select("codigo").eq("id", expedienteId).single(),
+    referenciaId ? supabase.from("referencia").select("codigo").eq("id", referenciaId).single() : Promise.resolve({ data: null }),
+  ]);
+  if (!exp) return { error: "No se encontró el expediente." };
+
+  let guardado: ArchivoGuardado;
+  try {
+    guardado = await guardarArchivo([exp.codigo, ref?.codigo ?? "General"], archivo);
+  } catch (e) {
+    return { error: `No se pudo subir el archivo: ${(e as Error).message}` };
+  }
 
   const { error } = await supabase.from("documento").insert({
     expediente_id: expedienteId,
     referencia_id: referenciaId,
     tipo_documento: tipo,
     nombre_archivo: archivo.name,
-    ruta_storage: ruta,
+    ruta_storage: guardado.ruta,
+    almacen_archivo: guardado.almacen,
+    archivo_id: guardado.archivoId,
     tamano_bytes: archivo.size,
     vencimiento,
     visible_cliente: visible,
   });
   if (error) {
-    await supabase.storage.from("documentos").remove([ruta]);
+    await borrarArchivo(guardado);
     return { error: mensajeError(error) };
   }
   refrescar();
