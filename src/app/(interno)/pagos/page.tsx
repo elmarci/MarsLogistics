@@ -1,18 +1,18 @@
 import Link from "next/link";
-import { ListaPagos, type SolicitudPago } from "@/components/operacion/Pagos";
+import { COLUMNAS_PAGO, ListaPagos, type SolicitudPago } from "@/components/operacion/Pagos";
 import { Encabezado, Kpi, dinero } from "@/components/ui";
-import { exigirInterno } from "@/lib/auth";
+import { apruebaPagos, exigirInterno, pagaPagos } from "@/lib/auth";
 import { crearClienteServidor } from "@/lib/supabase/server";
 
 export const metadata = { title: "Pagos" };
 
 export default async function PagosPage({ searchParams }: { searchParams: Promise<{ estado?: string }> }) {
   const perfil = await exigirInterno();
-  const { estado = "solicitada" } = await searchParams;
+  const { estado = pagaPagos(perfil) && !apruebaPagos(perfil) ? "aprobada" : "solicitada" } = await searchParams;
   const supabase = await crearClienteServidor();
   let q = supabase
     .from("solicitud_pago")
-    .select("id, concepto, monto, moneda, estado, fecha_limite, creado_en, observacion, proveedor:proveedor_id(nombre_corto, razon_social), solicitante:solicitado_por(nombre), referencia:referencia_id(id, codigo), expediente:expediente_id(id, codigo)")
+    .select(COLUMNAS_PAGO)
     .order("fecha_limite", { nullsFirst: false })
     .limit(200);
   if (estado !== "todas") q = q.eq("estado", estado);
@@ -33,7 +33,13 @@ export default async function PagosPage({ searchParams }: { searchParams: Promis
       <Encabezado
         etiqueta="Finanzas"
         titulo="Solicitudes de pago"
-        detalle={perfil.rol === "finanzas" ? "Apruebas, rechazas y marcas como pagadas." : "Las aprueba Finanzas. Aquí ves el estado de las tuyas y del equipo."}
+        detalle={
+          apruebaPagos(perfil)
+            ? "Apruebas o rechazas con motivo. Finanzas paga las aprobadas."
+            : pagaPagos(perfil)
+              ? "Pagas las aprobadas por jefatura o gerencia con la ficha bancaria a la vista."
+              : "Las aprueba jefatura o gerencia y las paga Finanzas. Aquí ves el estado de las tuyas y del equipo."
+        }
       />
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Kpi titulo="Por aprobar USD" valor={dinero(suma("solicitada", "USD"))} tono="acento" />
@@ -52,7 +58,7 @@ export default async function PagosPage({ searchParams }: { searchParams: Promis
           </Link>
         ))}
       </div>
-      <ListaPagos pagos={(data ?? []) as unknown as SolicitudPago[]} aprueba={perfil.rol === "finanzas"} contexto />
+      <ListaPagos pagos={(data ?? []) as unknown as SolicitudPago[]} aprueba={apruebaPagos(perfil)} paga={pagaPagos(perfil)} contexto />
     </>
   );
 }

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { conZonaLima, id, mensajeError, numero, texto, uuid, validar, type ResultadoAccion } from "@/lib/acciones";
+import { borrarArchivo, guardarArchivo, type ArchivoGuardado } from "@/lib/archivos";
 import { crearClienteServidor } from "@/lib/supabase/server";
 
 // Documentos, tareas, bitácora, pagos, costeo y avisos: comunes a expedientes y referencias.
@@ -25,25 +26,34 @@ export async function subirDocumento(
   const visible = formData.get("visible_cliente") === "on";
 
   const supabase = await crearClienteServidor();
-  const limpio = archivo.name.normalize("NFD").replace(/[^\w.\-]+/g, "_").slice(-120);
-  const ruta = `${expedienteId}/${referenciaId ?? "general"}/${Date.now()}-${limpio}`;
-  const { error: eSubida } = await supabase.storage
-    .from("documentos")
-    .upload(ruta, archivo, { contentType: archivo.type || "application/octet-stream" });
-  if (eSubida) return { error: `No se pudo subir el archivo: ${eSubida.message}` };
+  // Carpetas legibles: <EXP>/<referencia o General>, así el equipo también las encuentra en OneDrive.
+  const [{ data: exp }, { data: ref }] = await Promise.all([
+    supabase.from("expediente").select("codigo").eq("id", expedienteId).single(),
+    referenciaId ? supabase.from("referencia").select("codigo").eq("id", referenciaId).single() : Promise.resolve({ data: null }),
+  ]);
+  if (!exp) return { error: "No se encontró el expediente." };
+
+  let guardado: ArchivoGuardado;
+  try {
+    guardado = await guardarArchivo([exp.codigo, ref?.codigo ?? "General"], archivo);
+  } catch (e) {
+    return { error: `No se pudo subir el archivo: ${(e as Error).message}` };
+  }
 
   const { error } = await supabase.from("documento").insert({
     expediente_id: expedienteId,
     referencia_id: referenciaId,
     tipo_documento: tipo,
     nombre_archivo: archivo.name,
-    ruta_storage: ruta,
+    ruta_storage: guardado.ruta,
+    almacen_archivo: guardado.almacen,
+    archivo_id: guardado.archivoId,
     tamano_bytes: archivo.size,
     vencimiento,
     visible_cliente: visible,
   });
   if (error) {
-    await supabase.storage.from("documentos").remove([ruta]);
+    await borrarArchivo(guardado);
     return { error: mensajeError(error) };
   }
   refrescar();
@@ -154,7 +164,7 @@ export async function solicitarPago(
     .insert({ ...v.datos, expediente_id: expedienteId, referencia_id: referenciaId });
   if (error) return { error: mensajeError(error) };
   refrescar();
-  return { ok: "Solicitud enviada a Finanzas." };
+  return { ok: "Solicitud enviada a jefatura para aprobación." };
 }
 
 export async function cambiarEstadoPago(
@@ -175,6 +185,80 @@ export async function cambiarEstadoPago(
   return { ok: `Solicitud ${estado}.` };
 }
 
+export async function rechazarPago(solicitudId: number, _: ResultadoAccion, formData: FormData): Promise<ResultadoAccion> {
+  const motivo = String(formData.get("motivo_rechazo") ?? "").trim();
+  if (motivo.length < 3) return { error: "Escribe el motivo para que el solicitante lo corrija." };
+  const supabase = await crearClienteServidor();
+  const { error } = await supabase
+    .from("solicitud_pago")
+    .update({ estado: "rechazada", motivo_rechazo: motivo })
+    .eq("id", solicitudId);
+  if (error) return { error: mensajeError(error).replace("No se pudo guardar: ", "") };
+  refrescar();
+  return { ok: "Solicitud rechazada. Se avisó al solicitante." };
+}
+
+const MEDIOS_PAGO = ["TRANSFERENCIA", "CHEQUE", "EFECTIVO", "TARJETA", "DETRACCION", "OTRO"] as const;
+
+// Finanzas registra el pago: medio, número de operación y voucher (se guarda como documento del expediente).
+export async function registrarPago(solicitudId: number, _: ResultadoAccion, formData: FormData): Promise<ResultadoAccion> {
+  const medio = z.enum(MEDIOS_PAGO).safeParse(formData.get("medio_pago"));
+  if (!medio.success) return { error: "Elige el medio de pago." };
+  const numeroOperacion = String(formData.get("numero_operacion") ?? "").trim() || null;
+  const voucher = formData.get("voucher");
+  const hayVoucher = voucher instanceof File && voucher.size > 0;
+  if (!numeroOperacion && !hayVoucher) return { error: "Indica el número de operación o adjunta el voucher." };
+  if (hayVoucher && voucher.size > MAX_BYTES) return { error: "El voucher supera 20 MB." };
+
+  const supabase = await crearClienteServidor();
+  const { data: sol } = await supabase
+    .from("solicitud_pago")
+    .select("expediente_id, referencia_id, expediente:expediente_id (codigo), referencia:referencia_id (codigo)")
+    .eq("id", solicitudId)
+    .single();
+  if (!sol) return { error: "No se encontró la solicitud." };
+
+  let voucherId: number | null = null;
+  if (hayVoucher) {
+    const exp = sol.expediente as unknown as { codigo: string } | null;
+    const ref = sol.referencia as unknown as { codigo: string } | null;
+    let guardado: ArchivoGuardado;
+    try {
+      guardado = await guardarArchivo([exp?.codigo ?? "Pagos", ref?.codigo ?? "General"], voucher);
+    } catch (e) {
+      return { error: `No se pudo subir el voucher: ${(e as Error).message}` };
+    }
+    const { data: doc, error } = await supabase
+      .from("documento")
+      .insert({
+        expediente_id: sol.expediente_id,
+        referencia_id: sol.referencia_id,
+        tipo_documento: "VOUCHER_PAGO",
+        nombre_archivo: voucher.name,
+        ruta_storage: guardado.ruta,
+        almacen_archivo: guardado.almacen,
+        archivo_id: guardado.archivoId,
+        tamano_bytes: voucher.size,
+        estado: "validado",
+      })
+      .select("id")
+      .single();
+    if (error || !doc) {
+      await borrarArchivo(guardado);
+      return { error: mensajeError(error ?? { message: "sin respuesta" }) };
+    }
+    voucherId = doc.id;
+  }
+
+  const { error } = await supabase
+    .from("solicitud_pago")
+    .update({ estado: "pagada", medio_pago: medio.data, numero_operacion: numeroOperacion, voucher_documento_id: voucherId })
+    .eq("id", solicitudId);
+  if (error) return { error: mensajeError(error).replace("No se pudo guardar: ", "") };
+  refrescar();
+  return { ok: "Pago registrado. Se avisó al solicitante." };
+}
+
 // ---------- Costeo proyectado ----------
 const esquemaCosto = z.object({
   concepto_id: z.coerce.number({ invalid_type_error: "es obligatorio" }).int().positive("es obligatorio"),
@@ -186,6 +270,7 @@ const esquemaCosto = z.object({
   moneda: z.enum(["USD", "PEN"]),
   tipo_cambio: z.preprocess((v) => v ?? 1, z.coerce.number().positive()),
   igv: numero,
+  causa: texto,
 });
 
 export async function registrarCosteo(

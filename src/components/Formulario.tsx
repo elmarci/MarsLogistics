@@ -23,7 +23,10 @@ export function Formulario({
   const [estado, enviar, pendiente] = useActionState(accion, {});
   const ref = useRef<HTMLFormElement>(null);
   useEffect(() => {
-    if (limpiar && estado.ok) ref.current?.reset();
+    if (!estado.ok) return;
+    if (limpiar) ref.current?.reset();
+    // Avisa a la <Ventana> que lo contiene para que se cierre.
+    ref.current?.dispatchEvent(new CustomEvent("mars:guardado", { bubbles: true, detail: estado.ok }));
   }, [estado, limpiar]);
   return (
     <form ref={ref} action={enviar} className={`space-y-4 ${className}`}>

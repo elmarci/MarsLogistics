@@ -35,6 +35,10 @@ export function CamposProveedor({ p = {} }: { p?: Proveedor }) {
       <Campo name="email" label="Correo" type="email" defaultValue={p.email} />
       <Campo name="telefono" label="Teléfono" defaultValue={p.telefono} />
       <Campo name="condiciones_pago" label="Condiciones de pago" defaultValue={p.condiciones_pago} />
+      <Campo name="banco" label="Banco" defaultValue={p.banco} placeholder="p. ej. BCP" />
+      <Campo name="cuenta_bancaria" label="N.º de cuenta" defaultValue={p.cuenta_bancaria} />
+      <Campo name="cci" label="CCI" defaultValue={p.cci} />
+      <Campo name="cuenta_detracciones" label="Cuenta de detracciones (Banco de la Nación)" defaultValue={p.cuenta_detracciones} />
     </Rejilla>
   );
 }

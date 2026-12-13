@@ -1,4 +1,5 @@
-import { Check, Clock } from "lucide-react";
+import { Ventana } from "@/components/Ventana";
+import { Check, Clock, Plus } from "lucide-react";
 import Link from "next/link";
 import { BotonAccion, Formulario } from "@/components/Formulario";
 import { Vacio, fechaHora } from "@/components/ui";
@@ -16,7 +17,7 @@ export type Tarea = {
 };
 
 export function ListaTareas({ tareas, puedeEscribir, contexto }: { tareas: Tarea[]; puedeEscribir: boolean; contexto?: boolean }) {
-  if (tareas.length === 0) return <Vacio>Sin tareas.</Vacio>;
+  if (tareas.length === 0) return <Vacio>Sin tareas. Con «Asignar tarea» delegas algo con fecha límite y la persona recibe un aviso.</Vacio>;
   const ahora = Date.now();
   return (
     <ul className="divide-y divide-borde rounded-lg border border-borde">
@@ -77,10 +78,9 @@ export function NuevaTarea({
   equipo: { value: string; label: string }[];
 }) {
   return (
-    <details className="rounded-lg border border-borde p-3">
-      <summary className="cursor-pointer text-sm font-medium text-marca">Asignar tarea</summary>
-      <Formulario accion={crearTarea.bind(null, expedienteId, referenciaId)} textoBoton="Asignar" limpiar className="mt-3">
-        <input name="titulo" required placeholder="Qué hay que hacer" className="campo" />
+    <Ventana boton="Asignar tarea" titulo="Asignar tarea" descripcion="La persona recibe un aviso con la fecha límite." icono={<Plus className="h-4 w-4" />}>
+      <Formulario accion={crearTarea.bind(null, expedienteId, referenciaId)} textoBoton="Asignar" limpiar>
+        <div><label className="etiqueta" htmlFor="f-titulo">Qué hay que hacer</label><input id="f-titulo" name="titulo" required className="campo" /></div>
         <div className="grid gap-3 sm:grid-cols-2">
           <select name="asignado_a" className="campo" defaultValue="">
             <option value="">Asignar a…</option>
@@ -90,10 +90,10 @@ export function NuevaTarea({
               </option>
             ))}
           </select>
-          <input type="datetime-local" name="vence_en" className="campo" title="Fecha límite" />
+          <div><label className="etiqueta" htmlFor="f-vence_en">Fecha límite</label><input type="datetime-local" id="f-vence_en" name="vence_en" className="campo" title="Fecha límite" /></div>
         </div>
-        <textarea name="descripcion" rows={2} placeholder="Detalle (opcional)" className="campo" />
+        <div><label className="etiqueta" htmlFor="f-descripcion">Detalle (opcional)</label><textarea id="f-descripcion" name="descripcion" rows={2} className="campo" /></div>
       </Formulario>
-    </details>
+    </Ventana>
   );
 }

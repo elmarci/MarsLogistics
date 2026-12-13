@@ -1,6 +1,6 @@
 import { Download } from "lucide-react";
 import { Encabezado, Vacio, dinero, fecha } from "@/components/ui";
-import { exigirInterno } from "@/lib/auth";
+import { exigirInterno, ROLES_FINANZAS } from "@/lib/auth";
 import { crearClienteServidor } from "@/lib/supabase/server";
 
 export const metadata = { title: "Registro de compras y ventas" };
@@ -28,7 +28,7 @@ type Fila = {
 };
 
 export default async function RegistroPage({ searchParams }: { searchParams: Promise<{ periodo?: string; sentido?: string }> }) {
-  await exigirInterno(["admin", "finanzas", "operaciones", "aduanas"]);
+  await exigirInterno(ROLES_FINANZAS);
   const sp = await searchParams;
   const periodo = sp.periodo ?? new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" }).slice(0, 7);
   const sentido = sp.sentido === "RECIBIDO" ? "RECIBIDO" : "EMITIDO";

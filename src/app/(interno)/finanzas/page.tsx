@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowDownLeft, ArrowUpRight, FileSpreadsheet, Landmark, Receipt } from "lucide-react";
 import { Seccion } from "@/components/Seccion";
 import { Encabezado, Insignia, Kpi, Vacio, dinero, fecha } from "@/components/ui";
-import { exigirInterno } from "@/lib/auth";
+import { exigirInterno, ROLES_FINANZAS } from "@/lib/auth";
 import { crearClienteServidor } from "@/lib/supabase/server";
 import { TIPOS_COMPROBANTE, type TipoComprobante } from "@/lib/tipos";
 
@@ -23,7 +23,7 @@ type Saldo = {
 };
 
 export default async function FinanzasPage() {
-  await exigirInterno(["admin", "finanzas", "operaciones", "aduanas"]);
+  await exigirInterno(ROLES_FINANZAS);
   const supabase = await crearClienteServidor();
   const periodo = new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" }).slice(0, 7);
   const [{ data: saldos }, { data: registro }] = await Promise.all([
@@ -38,6 +38,8 @@ export default async function FinanzasPage() {
     (registro ?? []).filter((r) => r.sentido === sentido).reduce((a, r) => a + Number(r.igv) * (r.moneda === "USD" ? Number(r.tipo_cambio) : 1), 0);
   const detPend = s.filter((x) => x.sentido === "RECIBIDO" && !x.detraccion_al_dia);
   const vencidos = s.filter((x) => x.saldo > 0.005 && x.fecha_vencimiento && x.fecha_vencimiento < hoy);
+  const enSiete = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+  const porVencer = s.filter((x) => x.saldo > 0.005 && x.fecha_vencimiento && x.fecha_vencimiento >= hoy && x.fecha_vencimiento <= enSiete);
 
   const lista = (filas: Saldo[]) =>
     filas.length === 0 ? (
@@ -92,6 +94,11 @@ export default async function FinanzasPage() {
         {vencidos.length > 0 && (
           <Seccion titulo={`Vencidos (${vencidos.length})`}>
             {lista(vencidos)}
+          </Seccion>
+        )}
+        {porVencer.length > 0 && (
+          <Seccion titulo={`Vencen en los próximos 7 días (${porVencer.length})`}>
+            {lista(porVencer)}
           </Seccion>
         )}
         {detPend.length > 0 && (

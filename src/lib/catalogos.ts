@@ -1,7 +1,8 @@
+import { cache } from "react";
 import { crearClienteServidor } from "@/lib/supabase/server";
 
 // Listas para los selectores de los formularios.
-export async function catalogos() {
+export const catalogos = cache(async () => {
   const supabase = await crearClienteServidor();
   const [clientes, sedes, productos, proveedores, almacenes, conceptos, tipos] = await Promise.all([
     supabase.from("cliente").select("id, razon_social").eq("activo", true).order("razon_social"),
@@ -31,4 +32,4 @@ export async function catalogos() {
     conceptos: (conceptos.data ?? []).map((c) => ({ value: c.id, label: c.nombre, tipo: c.tipo as string })),
     tiposDocumento: (tipos.data ?? []) as { codigo: string; nombre: string }[],
   };
-}
+});

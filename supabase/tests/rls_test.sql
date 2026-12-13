@@ -9,9 +9,11 @@ insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-000000000001', 'ops@mac.pe'),
   ('00000000-0000-0000-0000-000000000002', 'cliente.a@minera.pe'),
   ('00000000-0000-0000-0000-000000000003', 'nuevo@x.pe'),
-  ('00000000-0000-0000-0000-000000000004', 'ana.finanzas@mac.pe');
+  ('00000000-0000-0000-0000-000000000004', 'ana.finanzas@mac.pe'),
+  ('00000000-0000-0000-0000-000000000005', 'jefa@mac.pe');
 update perfil set rol = 'operaciones', activo = true, nombre = 'Ops' where email = 'ops@mac.pe';
 update perfil set rol = 'finanzas', activo = true, nombre = 'Ana' where email = 'ana.finanzas@mac.pe';
+update perfil set rol = 'jefatura', activo = true, nombre = 'Jefa' where email = 'jefa@mac.pe';
 update perfil set rol = 'cliente', cliente_id = (select id from cliente where razon_social = 'MINERA A'), activo = true
   where email = 'cliente.a@minera.pe';
 
@@ -99,6 +101,19 @@ select pg_temp.verificar((select validado_por from documento where tipo_document
                          = '00000000-0000-0000-0000-000000000001', 'validación registra quién validó');
 select pg_temp.verificar((select count(*) from v_alerta where tipo = 'tarea_vencida') = 1, 'alerta de tarea vencida');
 
+-- Automatización: tarea sugerida al entrar a la etapa y reglas de paso siguiente
+select pg_temp.verificar((select count(*) from tarea t join referencia r on r.id = t.referencia_id
+  where r.tipo = 'ADUANA' and t.titulo = 'Revisar documentos para el borrador de DAM'
+    and t.asignado_a = '00000000-0000-0000-0000-000000000004'
+    and t.vence_en between now() + interval '23 hours' and now() + interval '25 hours') = 1,
+  'tarea sugerida al entrar a la etapa, con responsable y plazo');
+select pg_temp.verificar((select count(*) from regla_siguiente where tipo_origen = 'ADUANA') = 2, 'operaciones lee reglas de paso siguiente');
+do $$ begin
+  update regla_siguiente set activo = false;
+  if exists (select 1 from regla_siguiente where not activo) then raise exception 'no debió permitir'; end if;
+end $$;
+select pg_temp.verificar(true, 'operaciones no edita reglas');
+
 -- Pagos: operaciones solicita pero no aprueba
 insert into solicitud_pago (expediente_id, concepto, monto, moneda, estado)
   select id, 'Derechos', 500, 'USD', 'aprobada' from expediente where descripcion = 'Cianuro China';
@@ -107,19 +122,48 @@ do $$ begin
   update solicitud_pago set estado = 'aprobada';
   raise exception 'no debió permitir';
 exception when others then
-  if sqlerrm not like 'Solo finanzas%' then raise; end if;
+  if sqlerrm not like 'Solo jefatura o gerencia%' then raise; end if;
 end $$;
 select pg_temp.verificar(true, 'operaciones no aprueba pagos');
 
 -- ---------- Finanzas ----------
 set request.jwt.claim.sub = '00000000-0000-0000-0000-000000000004';
-select pg_temp.verificar((select count(*) from notificacion where titulo like 'Nueva tarea%') = 1, 'aviso de tarea asignada');
+select pg_temp.verificar((select count(*) from notificacion where titulo = 'Nueva tarea: Pedir BL') = 1, 'aviso de tarea asignada');
 select pg_temp.verificar((select count(*) from notificacion where titulo like '%te mencionó%') = 1, 'aviso de mención');
-select pg_temp.verificar((select count(*) from notificacion where titulo like 'Pago por aprobar%') = 1, 'aviso de pago por aprobar');
 select pg_temp.verificar((select count(*) from notificacion where titulo like '%con levante') = 1, 'aviso de levante');
+do $$ begin
+  update solicitud_pago set estado = 'aprobada';
+  raise exception 'no debió permitir';
+exception when others then
+  if sqlerrm not like 'Solo jefatura o gerencia%' then raise; end if;
+end $$;
+select pg_temp.verificar(true, 'finanzas no aprueba pagos');
+
+-- ---------- Jefatura aprueba ----------
+set request.jwt.claim.sub = '00000000-0000-0000-0000-000000000005';
+select pg_temp.verificar((select count(*) from notificacion where titulo like 'Pago por aprobar%') = 1, 'aviso de pago por aprobar a jefatura');
 update solicitud_pago set estado = 'aprobada';
-update solicitud_pago set estado = 'pagada';
-select pg_temp.verificar((select estado from solicitud_pago) = 'pagada', 'finanzas aprueba y paga');
+select pg_temp.verificar((select aprobado_por from solicitud_pago) = '00000000-0000-0000-0000-000000000005', 'jefatura aprueba el pago');
+do $$ begin
+  update solicitud_pago set estado = 'pagada', numero_operacion = '123';
+  raise exception 'no debió permitir';
+exception when others then
+  if sqlerrm not like 'Solo Finanzas%' then raise; end if;
+end $$;
+select pg_temp.verificar(true, 'jefatura no registra el pago');
+
+-- ---------- Finanzas paga ----------
+set request.jwt.claim.sub = '00000000-0000-0000-0000-000000000004';
+select pg_temp.verificar((select count(*) from notificacion where titulo like 'Pago por realizar%') = 1, 'aviso a finanzas del pago aprobado');
+do $$ begin
+  update solicitud_pago set estado = 'pagada';
+  raise exception 'no debió permitir';
+exception when others then
+  if sqlerrm not like 'Indica el número de operación%' then raise; end if;
+end $$;
+select pg_temp.verificar(true, 'el pago exige número de operación o voucher');
+update solicitud_pago set estado = 'pagada', numero_operacion = 'OP-778899', medio_pago = 'TRANSFERENCIA';
+select pg_temp.verificar((select estado::text || pagado_por::text from solicitud_pago) = 'pagada00000000-0000-0000-0000-000000000004', 'finanzas registra el pago');
 
 -- ---------- Cliente A ----------
 set request.jwt.claim.sub = '00000000-0000-0000-0000-000000000002';
@@ -165,6 +209,27 @@ select pg_temp.verificar((select total from comprobante where numero = '123') = 
 select pg_temp.verificar((select detraccion_monto_pen from comprobante where numero = '123') = 94, 'detracción 4% en soles redondeada');
 select pg_temp.verificar((select round(costo_real_usd, 2) from v_costeo where referencia_id is not null and costo_real_usd > 0) = 540.54,
                          'costo real por referencia en USD (sin IGV)');
+-- Cotización: al aceptarla, la venta y el costo estimado pasan al costeo previsto
+insert into cotizacion (expediente_id) select id from expediente where descripcion = 'Cianuro China';
+select pg_temp.verificar((select codigo from cotizacion) = 'COT' || to_char(now() at time zone 'America/Lima', 'YY') || '0001', 'código COT correlativo');
+insert into cotizacion_linea (cotizacion_id, referencia_id, concepto_id, cantidad, precio_unitario, costo_unitario)
+  select c.id, (select id from referencia where tipo = 'TRANSPORTE' and not visible_cliente), (select min(id) from concepto), 2, 800, 250
+  from cotizacion c;
+update cotizacion set estado = 'aceptada';
+select pg_temp.verificar((select count(*) from movimiento_economico where cotizacion_linea_id is not null) = 2, 'aceptar crea venta y costo previstos');
+select pg_temp.verificar((select sum(vendido_usd) from v_rentabilidad where referencia_id = (select id from referencia where tipo = 'TRANSPORTE' and not visible_cliente)) = 1600,
+                         'vendido por referencia');
+do $$ begin
+  update cotizacion_linea set precio_unitario = 1;
+  raise exception 'no debió permitir';
+exception when others then
+  if sqlerrm not like 'La cotización ya fue aceptada%' then raise; end if;
+end $$;
+select pg_temp.verificar(true, 'una cotización aceptada no se modifica');
+update cotizacion set estado = 'borrador';
+select pg_temp.verificar((select count(*) from movimiento_economico where cotizacion_linea_id is not null and estado = 'anulado') = 2, 'volver a borrador anula lo previsto');
+update cotizacion set estado = 'aceptada';
+
 insert into comprobante (sentido, tipo, serie, cliente_id, expediente_id, moneda)
   select 'EMITIDO', 'FACTURA', 'F001', e.cliente_id, e.id, 'USD' from expediente e where e.descripcion = 'Cianuro China';
 insert into comprobante_linea (comprobante_id, descripcion, valor_unitario)
@@ -200,4 +265,5 @@ select pg_temp.verificar((select count(*) from v_registro_contable) = 3, 'regist
 
 set request.jwt.claim.sub = '00000000-0000-0000-0000-000000000002';
 select pg_temp.verificar((select count(*) from comprobante) = 0, 'cliente NO ve comprobantes');
+select pg_temp.verificar((select count(*) from cotizacion) = 0, 'cliente NO ve cotizaciones');
 reset role;

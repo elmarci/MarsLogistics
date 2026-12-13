@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Encabezado, Insignia, Tabla, dinero, fecha } from "@/components/ui";
-import { exigirInterno } from "@/lib/auth";
+import { exigirInterno, ROLES_FINANZAS } from "@/lib/auth";
 import { crearClienteServidor } from "@/lib/supabase/server";
 import { ESTADOS_COMPROBANTE, TIPOS_COMPROBANTE, type EstadoComprobante, type TipoComprobante } from "@/lib/tipos";
 
@@ -21,7 +21,7 @@ type Fila = {
 };
 
 export default async function ComprobantesPage({ searchParams }: { searchParams: Promise<{ sentido?: string; periodo?: string }> }) {
-  await exigirInterno(["admin", "finanzas", "operaciones", "aduanas"]);
+  await exigirInterno(ROLES_FINANZAS);
   const { sentido = "EMITIDO", periodo } = await searchParams;
   const supabase = await crearClienteServidor();
   let q = supabase

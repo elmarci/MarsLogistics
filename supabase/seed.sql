@@ -87,6 +87,20 @@ insert into etapa (tipo, orden, codigo, nombre, horas_estandar, es_final) values
   ('CARGA_AEREA', 7, 'CERRADA', 'Cerrada', null, true)
 on conflict do nothing;
 
+-- Tareas sugeridas por defecto (solo donde aún no hay una definida).
+update etapa e set tarea_sugerida = x.tarea
+from (values
+  ('CARGA_MARITIMA', 'ARRIBO', 'Gestionar visto bueno y liberación del BL'),
+  ('CARGA_AEREA', 'ARRIBO', 'Gestionar liberación de la guía aérea'),
+  ('ADUANA', 'RECEPCION_DOCS', 'Revisar documentos para el borrador de DAM'),
+  ('ADUANA', 'NUMERACION', 'Numerar DAM y subir la liquidación de tributos'),
+  ('ADUANA', 'PAGO', 'Confirmar pago de derechos'),
+  ('TRANSPORTE', 'SOLICITADO', 'Asignar unidad y conductor'),
+  ('TRANSPORTE', 'ENTREGADO', 'Subir guías firmadas y conformidad'),
+  ('ALMACENAJE', 'INGRESO', 'Subir ticket de ingreso a almacén')
+) as x (tipo, codigo, tarea)
+where e.tipo = x.tipo::tipo_referencia and e.codigo = x.codigo and e.tarea_sugerida is null;
+
 insert into tipo_documento (codigo, nombre) values
   ('FACTURA', 'Factura comercial'),
   ('PACKING', 'Packing list'),

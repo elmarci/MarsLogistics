@@ -26,7 +26,8 @@ create extension if not exists pgcrypto;
 -- PERFILES
 -- =====================================================================
 create type rol_usuario as enum (
-  'admin', 'operaciones', 'aduanas', 'almacen', 'transporte', 'finanzas', 'consulta', 'cliente'
+  'admin', 'operaciones', 'aduanas', 'almacen', 'transporte', 'finanzas', 'consulta', 'cliente',
+  'jefatura', 'gerencia'
 );
 
 create table cliente (
@@ -1624,6 +1625,371 @@ create policy comprobante_escritura on comprobante for all using (puede_ver_cost
 create policy comprobante_linea_escritura on comprobante_linea for all using (puede_ver_costos()) with check (puede_ver_costos());
 create policy pago_comprobante_escritura on pago_comprobante for all using (puede_aprobar_pagos()) with check (puede_aprobar_pagos());
 
+-- ===================== migrations/20261213000005_documentos_onedrive.sql =====================
+-- MarsLogistics · Los archivos de `documento` pueden vivir en Supabase Storage o en
+-- SharePoint/OneDrive de la empresa (Microsoft Graph). Se puede ejecutar sobre una base
+-- ya instalada: no borra datos.
+alter table documento add column if not exists almacen_archivo text not null default 'supabase';
+alter table documento add column if not exists archivo_id text;   -- id del archivo en OneDrive
+do $$ begin
+  alter table documento add constraint documento_almacen_valido check (almacen_archivo in ('supabase', 'onedrive'));
+exception when duplicate_object then null;
+end $$;
+comment on column documento.ruta_storage is 'Ruta del archivo: en el bucket "documentos" o dentro de la biblioteca de OneDrive';
+
+-- ===================== migrations/20261213000006_automatizacion.sql =====================
+-- Fase B: plantillas de hitos (responsable y tarea sugerida por etapa) y reglas de paso siguiente.
+-- Idempotente: se puede ejecutar sobre una base ya instalada sin borrar datos.
+
+alter table etapa add column if not exists responsable_sugerido_id uuid references perfil (id) on delete set null;
+alter table etapa add column if not exists tarea_sugerida text;
+comment on column etapa.tarea_sugerida is 'Al entrar a esta etapa se crea una tarea con este título, vence en horas_estandar.';
+comment on column etapa.responsable_sugerido_id is 'A quién se asigna la tarea sugerida; si es nulo, al responsable de la referencia.';
+
+-- Cuando una referencia llega a cierta etapa, se sugiere crear otra (p. ej. levante → retiro de puerto).
+create table if not exists regla_siguiente (
+  id             bigint generated always as identity primary key,
+  tipo_origen    tipo_referencia not null,
+  etapa_codigo   text not null,
+  tipo_sugerido  tipo_referencia not null,
+  descripcion    text not null,
+  tipo_servicio  text check (tipo_servicio in ('RETIRO_PUERTO', 'TRASLADO_ALMACEN', 'DISTRIBUCION', 'DEVOLUCION_VACIO', 'OTRO')),
+  activo         boolean not null default true,
+  unique (tipo_origen, etapa_codigo, tipo_sugerido, descripcion)
+);
+alter table regla_siguiente enable row level security;
+drop policy if exists regla_siguiente_lectura on regla_siguiente;
+drop policy if exists regla_siguiente_admin on regla_siguiente;
+create policy regla_siguiente_lectura on regla_siguiente for select using (es_interno());
+create policy regla_siguiente_admin on regla_siguiente for all using (es_admin()) with check (es_admin());
+
+insert into regla_siguiente (tipo_origen, etapa_codigo, tipo_sugerido, descripcion, tipo_servicio) values
+  ('CARGA_MARITIMA', 'TRANSITO', 'ADUANA', 'Despacho aduanero', null),
+  ('CARGA_AEREA', 'TRANSITO', 'ADUANA', 'Despacho aduanero', null),
+  ('ADUANA', 'LEVANTE', 'TRANSPORTE', 'Retiro de puerto', 'RETIRO_PUERTO'),
+  ('ADUANA', 'LEVANTE', 'ALMACENAJE', 'Ingreso a almacén', null),
+  ('TRANSPORTE', 'ENTREGADO', 'TRANSPORTE', 'Devolución de vacío', 'DEVOLUCION_VACIO')
+on conflict do nothing;
+
+-- Tareas sugeridas por defecto (solo donde aún no hay una definida).
+update etapa e set tarea_sugerida = x.tarea
+from (values
+  ('CARGA_MARITIMA', 'ARRIBO', 'Gestionar visto bueno y liberación del BL'),
+  ('CARGA_AEREA', 'ARRIBO', 'Gestionar liberación de la guía aérea'),
+  ('ADUANA', 'RECEPCION_DOCS', 'Revisar documentos para el borrador de DAM'),
+  ('ADUANA', 'NUMERACION', 'Numerar DAM y subir la liquidación de tributos'),
+  ('ADUANA', 'PAGO', 'Confirmar pago de derechos'),
+  ('TRANSPORTE', 'SOLICITADO', 'Asignar unidad y conductor'),
+  ('TRANSPORTE', 'ENTREGADO', 'Subir guías firmadas y conformidad'),
+  ('ALMACENAJE', 'INGRESO', 'Subir ticket de ingreso a almacén')
+) as x (tipo, codigo, tarea)
+where e.tipo = x.tipo::tipo_referencia and e.codigo = x.codigo and e.tarea_sugerida is null;
+
+-- Al entrar a una etapa con tarea sugerida, se crea la tarea asignada y con fecha límite.
+create or replace function etapa_crear_tarea() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  e etapa%rowtype;
+begin
+  if new.etapa_id is null or (tg_op = 'UPDATE' and new.etapa_id is not distinct from old.etapa_id) then
+    return new;
+  end if;
+  select * into e from etapa where id = new.etapa_id;
+  if e.tarea_sugerida is null or e.es_final or new.estado <> 'activa' then return new; end if;
+  insert into tarea (expediente_id, referencia_id, titulo, asignado_a, vence_en, creado_por)
+  values (new.expediente_id, new.id, e.tarea_sugerida,
+          coalesce(e.responsable_sugerido_id, new.responsable_id),
+          case when e.horas_estandar is not null then now() + e.horas_estandar * interval '1 hour' end,
+          auth.uid());
+  return new;
+end $$;
+drop trigger if exists referencia_tarea_etapa on referencia;
+create trigger referencia_tarea_etapa after insert or update of etapa_id on referencia
+  for each row execute function etapa_crear_tarea();
+
+-- ===================== migrations/20261213000007_cotizacion.sql =====================
+-- Fase C: cotización aceptada por el cliente, vendido contra costo y causa de sobrecostos.
+-- Idempotente y no destructiva.
+
+do $$ begin
+  create type estado_cotizacion as enum ('borrador', 'enviada', 'aceptada', 'rechazada');
+exception when duplicate_object then null; end $$;
+
+create table if not exists cotizacion (
+  id             bigint generated always as identity primary key,
+  codigo         text not null unique,
+  expediente_id  bigint not null references expediente (id) on delete cascade,
+  estado         estado_cotizacion not null default 'borrador',
+  moneda         moneda not null default 'USD',
+  tipo_cambio    numeric(10,4) not null default 1 check (tipo_cambio > 0),
+  fecha          date not null default current_date,
+  validez        date,
+  documento_id   bigint references documento (id) on delete set null,   -- PDF enviado al cliente
+  observaciones  text,
+  aceptada_en    timestamptz,
+  creado_por     uuid default auth.uid() references perfil (id),
+  creado_en      timestamptz not null default now()
+);
+create index if not exists cotizacion_expediente_idx on cotizacion (expediente_id);
+
+create table if not exists cotizacion_linea (
+  id               bigint generated always as identity primary key,
+  cotizacion_id    bigint not null references cotizacion (id) on delete cascade,
+  referencia_id    bigint references referencia (id) on delete set null,
+  concepto_id      bigint not null references concepto (id),
+  descripcion      text,
+  cantidad         numeric(14,3) not null default 1 check (cantidad > 0),
+  precio_unitario  numeric(14,4) not null check (precio_unitario >= 0),   -- venta, sin IGV
+  costo_unitario   numeric(14,4) check (costo_unitario >= 0)              -- costo estimado (opcional)
+);
+create index if not exists cotizacion_linea_cot_idx on cotizacion_linea (cotizacion_id);
+
+alter table movimiento_economico add column if not exists cotizacion_linea_id bigint references cotizacion_linea (id) on delete set null;
+alter table movimiento_economico add column if not exists causa text;
+comment on column movimiento_economico.causa is 'Por qué hubo un sobrecosto (demora, almacenaje extra, inspección...).';
+
+insert into tipo_documento (codigo, nombre) values ('COTIZACION', 'Cotización al cliente') on conflict do nothing;
+
+-- Código COT + año + correlativo.
+create or replace function cotizacion_antes_insertar() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.codigo is null or new.codigo = '' then new.codigo := siguiente_codigo('COT'); end if;
+  return new;
+end $$;
+drop trigger if exists cotizacion_antes_insertar on cotizacion;
+create trigger cotizacion_antes_insertar before insert on cotizacion
+  for each row execute function cotizacion_antes_insertar();
+
+-- Al aceptar: la venta (y el costo estimado, si lo hay) pasan al costeo previsto del expediente.
+-- Si deja de estar aceptada, esas líneas se anulan.
+create or replace function cotizacion_cambiar_estado() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.estado is not distinct from old.estado then return new; end if;
+  if new.estado = 'aceptada' then
+    new.aceptada_en := now();
+    insert into movimiento_economico (expediente_id, referencia_id, concepto_id, tipo, cantidad, valor_unitario,
+                                      moneda, tipo_cambio, cotizacion_linea_id)
+    select new.expediente_id, l.referencia_id, l.concepto_id, 'VENTA'::tipo_movimiento_economico, l.cantidad, l.precio_unitario,
+           new.moneda, new.tipo_cambio, l.id
+    from cotizacion_linea l where l.cotizacion_id = new.id
+    union all
+    select new.expediente_id, l.referencia_id, l.concepto_id, 'COSTO'::tipo_movimiento_economico, l.cantidad, l.costo_unitario,
+           new.moneda, new.tipo_cambio, l.id
+    from cotizacion_linea l where l.cotizacion_id = new.id and l.costo_unitario is not null;
+  elsif old.estado = 'aceptada' then
+    new.aceptada_en := null;
+    update movimiento_economico set estado = 'anulado'
+    where cotizacion_linea_id in (select id from cotizacion_linea where cotizacion_id = new.id) and estado = 'pendiente';
+  end if;
+  return new;
+end $$;
+drop trigger if exists cotizacion_cambiar_estado on cotizacion;
+create trigger cotizacion_cambiar_estado before update of estado on cotizacion
+  for each row execute function cotizacion_cambiar_estado();
+
+-- Las líneas solo se tocan mientras la cotización no está aceptada.
+create or replace function cotizacion_linea_controlar() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_estado estado_cotizacion;
+begin
+  select estado into v_estado from cotizacion where id = coalesce(new.cotizacion_id, old.cotizacion_id);
+  if v_estado = 'aceptada' then
+    raise exception 'La cotización ya fue aceptada: para cambiarla, vuelve a ponerla en borrador.';
+  end if;
+  return coalesce(new, old);
+end $$;
+drop trigger if exists cotizacion_linea_controlar on cotizacion_linea;
+create trigger cotizacion_linea_controlar before insert or update or delete on cotizacion_linea
+  for each row execute function cotizacion_linea_controlar();
+
+-- Permisos: igual que el costeo (quien ve costos ve y prepara cotizaciones).
+alter table cotizacion enable row level security;
+alter table cotizacion_linea enable row level security;
+drop policy if exists cotizacion_acceso on cotizacion;
+drop policy if exists cotizacion_linea_acceso on cotizacion_linea;
+create policy cotizacion_acceso on cotizacion for all
+  using (puede_ver_costos()) with check (puede_ver_costos() and puede_escribir());
+create policy cotizacion_linea_acceso on cotizacion_linea for all
+  using (puede_ver_costos()) with check (puede_ver_costos() and puede_escribir());
+drop trigger if exists cotizacion_auditoria on cotizacion;
+create trigger cotizacion_auditoria after insert or update or delete on cotizacion
+  for each row execute function registrar_cambio();
+
+-- Vendido contra costo, por referencia y concepto (USD, sin IGV).
+-- costo_real sale de los comprobantes recibidos imputados a la referencia y concepto.
+create or replace view v_rentabilidad with (security_invoker = true) as
+with prev as (
+  select expediente_id, referencia_id, concepto_id,
+         sum(case when tipo in ('VENTA', 'VENTA_EXTRA') then cantidad * valor_unitario
+                  * case when moneda = 'PEN' then 1 / tipo_cambio else 1 end else 0 end) as vendido,
+         sum(case when tipo = 'COSTO' then cantidad * valor_unitario
+                  * case when moneda = 'PEN' then 1 / tipo_cambio else 1 end else 0 end) as costo_previsto,
+         sum(case when tipo = 'SOBRECOSTO' then cantidad * valor_unitario
+                  * case when moneda = 'PEN' then 1 / tipo_cambio else 1 end else 0 end) as sobrecosto_registrado,
+         string_agg(causa, ' · ') filter (where tipo = 'SOBRECOSTO' and causa is not null) as causas
+  from movimiento_economico where estado <> 'anulado'
+  group by expediente_id, referencia_id, concepto_id
+), real as (
+  select l.expediente_id, l.referencia_id, l.concepto_id,
+         sum(signo_comprobante(c.tipo) * (l.subtotal + l.isc)
+             * case when c.moneda = 'PEN' then 1 / c.tipo_cambio else 1 end) as costo_real
+  from comprobante_linea l join comprobante c on c.id = l.comprobante_id
+  where c.sentido = 'RECIBIDO' and c.estado <> 'anulado' and l.expediente_id is not null
+  group by l.expediente_id, l.referencia_id, l.concepto_id
+)
+select coalesce(p.expediente_id, r.expediente_id) as expediente_id,
+       coalesce(p.referencia_id, r.referencia_id) as referencia_id,
+       coalesce(p.concepto_id, r.concepto_id) as concepto_id,
+       round(coalesce(p.vendido, 0), 2) as vendido_usd,
+       round(coalesce(p.costo_previsto, 0), 2) as costo_previsto_usd,
+       round(coalesce(r.costo_real, 0), 2) as costo_real_usd,
+       round(coalesce(p.sobrecosto_registrado, 0), 2) as sobrecosto_usd,
+       p.causas
+from prev p
+full join real r on r.expediente_id = p.expediente_id
+  and r.referencia_id is not distinct from p.referencia_id
+  and r.concepto_id is not distinct from p.concepto_id;
+
+-- ===================== migrations/20261213000008_pagos.sql =====================
+-- Fase D: los pagos los aprueba jefatura o gerencia y los paga Finanzas, con la ficha completa
+-- para pagar sin preguntar. Comprobantes con pagador y marca de documento del exterior.
+-- No destructiva. Los roles nuevos ya existen en instalaciones nuevas (ver 0001).
+alter type rol_usuario add value if not exists 'jefatura';
+alter type rol_usuario add value if not exists 'gerencia';
+
+-- Las comparaciones usan ::text para poder crearse en la misma transacción que el enum.
+create or replace function puede_ver_costos() returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(rol_actual()::text in ('admin', 'finanzas', 'operaciones', 'aduanas', 'jefatura', 'gerencia'), false)
+$$;
+create or replace function puede_aprobar_pagos() returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(rol_actual()::text in ('jefatura', 'gerencia'), false)
+$$;
+create or replace function puede_pagar() returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(rol_actual()::text in ('admin', 'finanzas'), false)
+$$;
+
+-- Datos bancarios del proveedor (se copian a cada solicitud de pago).
+alter table proveedor add column if not exists banco text;
+alter table proveedor add column if not exists cuenta_bancaria text;
+alter table proveedor add column if not exists cci text;
+alter table proveedor add column if not exists cuenta_detracciones text;
+
+-- Ficha de pago y registro del pago.
+alter table solicitud_pago add column if not exists beneficiario text;
+alter table solicitud_pago add column if not exists ruc_beneficiario text;
+alter table solicitud_pago add column if not exists banco text;
+alter table solicitud_pago add column if not exists cuenta_bancaria text;
+alter table solicitud_pago add column if not exists cci text;
+alter table solicitud_pago add column if not exists medio_pago text check (medio_pago in ('TRANSFERENCIA', 'CHEQUE', 'EFECTIVO', 'TARJETA', 'DETRACCION', 'OTRO'));
+alter table solicitud_pago add column if not exists numero_operacion text;
+alter table solicitud_pago add column if not exists voucher_documento_id bigint references documento (id) on delete set null;
+alter table solicitud_pago add column if not exists pagado_por uuid references perfil (id);
+alter table solicitud_pago add column if not exists motivo_rechazo text;
+
+-- Comprobantes: quién paga (la empresa o el cliente, p. ej. gastos reembolsables) y si es del exterior.
+alter table comprobante add column if not exists pagador text not null default 'EMPRESA' check (pagador in ('EMPRESA', 'CLIENTE'));
+alter table comprobante add column if not exists del_exterior boolean not null default false;
+comment on column comprobante.del_exterior is 'Documento de un proveedor no domiciliado (sin IGV peruano; puede llevar retención por no domiciliado).';
+
+drop policy if exists solicitud_pago_cambio on solicitud_pago;
+create policy solicitud_pago_cambio on solicitud_pago for update
+  using (puede_aprobar_pagos() or puede_pagar() or (solicitado_por = auth.uid() and estado = 'solicitada'))
+  with check (puede_escribir());
+
+-- Flujo: solicitada → aprobada/rechazada (jefatura o gerencia) → pagada (Finanzas, con n.º de operación).
+create or replace function solicitud_pago_controlar() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_prov proveedor%rowtype;
+begin
+  if tg_op = 'INSERT' then
+    new.solicitado_por := coalesce(auth.uid(), new.solicitado_por);
+    new.estado := 'solicitada';
+    new.aprobado_por := null; new.aprobado_en := null; new.pagado_en := null; new.pagado_por := null;
+    if new.proveedor_id is not null then
+      select * into v_prov from proveedor where id = new.proveedor_id;
+      new.beneficiario := coalesce(new.beneficiario, v_prov.razon_social);
+      new.ruc_beneficiario := coalesce(new.ruc_beneficiario, v_prov.ruc);
+      new.banco := coalesce(new.banco, v_prov.banco);
+      new.cuenta_bancaria := coalesce(new.cuenta_bancaria, v_prov.cuenta_bancaria);
+      new.cci := coalesce(new.cci, v_prov.cci);
+    end if;
+    return new;
+  end if;
+  if new.estado is distinct from old.estado and auth.uid() is not null then
+    if new.estado in ('aprobada', 'rechazada') and old.estado = 'solicitada' then
+      if not puede_aprobar_pagos() then raise exception 'Solo jefatura o gerencia aprueba o rechaza pagos'; end if;
+      new.aprobado_por := auth.uid(); new.aprobado_en := now();
+    elsif new.estado = 'pagada' then
+      if not puede_pagar() then raise exception 'Solo Finanzas registra el pago'; end if;
+      if old.estado <> 'aprobada' then raise exception 'Solo se paga una solicitud aprobada'; end if;
+      if coalesce(new.numero_operacion, '') = '' and new.voucher_documento_id is null then
+        raise exception 'Indica el número de operación o adjunta el voucher';
+      end if;
+      new.pagado_en := now(); new.pagado_por := auth.uid();
+    elsif new.estado = 'rechazada' and old.estado = 'aprobada' then
+      if not (puede_pagar() or puede_aprobar_pagos()) then raise exception 'No puedes devolver esta solicitud'; end if;
+    else
+      raise exception 'Cambio de estado no permitido: % → %', old.estado, new.estado;
+    end if;
+  end if;
+  if old.estado <> 'solicitada' and (new.monto, new.moneda) is distinct from (old.monto, old.moneda) then
+    raise exception 'No se puede cambiar el monto de una solicitud ya revisada';
+  end if;
+  return new;
+end $$;
+
+-- Avisos: a quien aprueba al crearla, a Finanzas al aprobarla y al solicitante en cada cambio.
+create or replace function solicitud_pago_notificar() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare p record;
+begin
+  if tg_op = 'INSERT' then
+    for p in select id from perfil where activo and rol::text in ('jefatura', 'gerencia') loop
+      perform notificar(p.id, 'Pago por aprobar: ' || new.moneda || ' ' || new.monto, new.concepto, '/pagos');
+    end loop;
+  elsif new.estado is distinct from old.estado then
+    if new.estado = 'aprobada' then
+      for p in select id from perfil where activo and rol::text = 'finanzas' loop
+        perform notificar(p.id, 'Pago por realizar: ' || new.moneda || ' ' || new.monto, new.concepto, '/pagos?estado=aprobada');
+      end loop;
+    end if;
+    perform notificar(new.solicitado_por, 'Pago ' || new.estado || ': ' || new.concepto,
+                      new.moneda || ' ' || new.monto
+                      || case when new.estado = 'pagada' and new.numero_operacion is not null then ' · operación ' || new.numero_operacion else '' end
+                      || case when new.estado = 'rechazada' and new.motivo_rechazo is not null then ' · ' || new.motivo_rechazo else '' end,
+                      '/pagos?estado=' || new.estado);
+  end if;
+  return new;
+end $$;
+
+-- Pagos y cobros de comprobantes: los registra Finanzas (o admin). Al venir de una solicitud
+-- aprobada, la marca pagada con el número de operación del pago.
+create or replace function pago_comprobante_controlar() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is not null and not es_finanzas() then
+    raise exception 'Solo finanzas registra pagos y cobros';
+  end if;
+  if new.solicitud_pago_id is not null then
+    update solicitud_pago
+       set estado = 'pagada', comprobante_id = new.comprobante_id,
+           medio_pago = coalesce(medio_pago, case when new.medio = 'RETENCION' then 'OTRO' else new.medio end),
+           numero_operacion = coalesce(numero_operacion, new.numero_operacion, 'Pago ' || new.id)
+     where id = new.solicitud_pago_id and estado = 'aprobada';
+  end if;
+  return new;
+end $$;
+
+drop policy if exists pago_comprobante_escritura on pago_comprobante;
+create policy pago_comprobante_escritura on pago_comprobante for all using (es_finanzas()) with check (es_finanzas());
+
+insert into tipo_documento (codigo, nombre) values ('VOUCHER_PAGO', 'Voucher de pago') on conflict do nothing;
+
 -- ===================== seed.sql =====================
 -- Datos iniciales: etapas por tipo de referencia, documentos requeridos, proveedores y conceptos
 -- que ya usa la operación (planillas ORDENES / COSTOS). Las etapas y sus horas estándar se pueden
@@ -1713,6 +2079,20 @@ insert into etapa (tipo, orden, codigo, nombre, horas_estandar, es_final) values
   ('CARGA_AEREA', 6, 'LIBERACION', 'Liberación (visto bueno y BL)', 24, false),
   ('CARGA_AEREA', 7, 'CERRADA', 'Cerrada', null, true)
 on conflict do nothing;
+
+-- Tareas sugeridas por defecto (solo donde aún no hay una definida).
+update etapa e set tarea_sugerida = x.tarea
+from (values
+  ('CARGA_MARITIMA', 'ARRIBO', 'Gestionar visto bueno y liberación del BL'),
+  ('CARGA_AEREA', 'ARRIBO', 'Gestionar liberación de la guía aérea'),
+  ('ADUANA', 'RECEPCION_DOCS', 'Revisar documentos para el borrador de DAM'),
+  ('ADUANA', 'NUMERACION', 'Numerar DAM y subir la liquidación de tributos'),
+  ('ADUANA', 'PAGO', 'Confirmar pago de derechos'),
+  ('TRANSPORTE', 'SOLICITADO', 'Asignar unidad y conductor'),
+  ('TRANSPORTE', 'ENTREGADO', 'Subir guías firmadas y conformidad'),
+  ('ALMACENAJE', 'INGRESO', 'Subir ticket de ingreso a almacén')
+) as x (tipo, codigo, tarea)
+where e.tipo = x.tipo::tipo_referencia and e.codigo = x.codigo and e.tarea_sugerida is null;
 
 insert into tipo_documento (codigo, nombre) values
   ('FACTURA', 'Factura comercial'),

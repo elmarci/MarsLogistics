@@ -5,6 +5,8 @@ export type Rol =
   | "almacen"
   | "transporte"
   | "finanzas"
+  | "jefatura"
+  | "gerencia"
   | "consulta"
   | "cliente";
 
@@ -105,6 +107,8 @@ export const ROLES_INTERNOS: Rol[] = [
   "almacen",
   "transporte",
   "finanzas",
+  "jefatura",
+  "gerencia",
   "consulta",
 ];
 
@@ -115,6 +119,8 @@ export const ETIQUETA_ROL: Record<Rol, string> = {
   almacen: "Almacén",
   transporte: "Transporte",
   finanzas: "Finanzas",
+  jefatura: "Jefatura",
+  gerencia: "Gerencia",
   consulta: "Solo consulta",
   cliente: "Cliente (portal)",
 };
