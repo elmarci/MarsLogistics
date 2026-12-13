@@ -9,7 +9,8 @@ create extension if not exists pgcrypto;
 -- PERFILES
 -- =====================================================================
 create type rol_usuario as enum (
-  'admin', 'operaciones', 'aduanas', 'almacen', 'transporte', 'finanzas', 'consulta', 'cliente'
+  'admin', 'operaciones', 'aduanas', 'almacen', 'transporte', 'finanzas', 'consulta', 'cliente',
+  'jefatura', 'gerencia'
 );
 
 create table cliente (

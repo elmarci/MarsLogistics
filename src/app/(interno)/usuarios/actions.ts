@@ -7,7 +7,7 @@ import { exigirInterno } from "@/lib/auth";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { crearClienteServidor } from "@/lib/supabase/server";
 
-const ROLES = ["admin", "operaciones", "aduanas", "almacen", "transporte", "finanzas", "consulta", "cliente"] as const;
+const ROLES = ["admin", "operaciones", "aduanas", "almacen", "transporte", "finanzas", "jefatura", "gerencia", "consulta", "cliente"] as const;
 
 const esquemaInvitacion = z
   .object({

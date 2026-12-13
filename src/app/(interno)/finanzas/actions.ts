@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { id, mensajeError, numero, texto, validar, type ResultadoAccion } from "@/lib/acciones";
+import { casilla, id, mensajeError, numero, texto, validar, type ResultadoAccion } from "@/lib/acciones";
 import { crearClienteServidor } from "@/lib/supabase/server";
 
 const refrescar = () => revalidatePath("/", "layout");
@@ -30,6 +30,8 @@ const esquemaCabecera = z.object({
   comprobante_ref_id: id,
   motivo_nota: texto,
   observacion: texto,
+  pagador: z.preprocess((v) => v ?? "EMPRESA", z.enum(["EMPRESA", "CLIENTE"])),
+  del_exterior: casilla,
 });
 
 export async function crearComprobante(_: ResultadoAccion, formData: FormData): Promise<ResultadoAccion> {

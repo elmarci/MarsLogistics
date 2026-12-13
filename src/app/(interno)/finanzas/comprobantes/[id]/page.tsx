@@ -5,7 +5,7 @@ import { Landmark, ListOrdered, Receipt, Send, Plus } from "lucide-react";
 import { BotonAccion, Formulario } from "@/components/Formulario";
 import { Seccion } from "@/components/Seccion";
 import { Dato, Encabezado, Insignia, Vacio, dinero, fecha } from "@/components/ui";
-import { exigirInterno } from "@/lib/auth";
+import { exigirInterno, pagaPagos, ROLES_FINANZAS } from "@/lib/auth";
 import { catalogos } from "@/lib/catalogos";
 import { crearClienteServidor } from "@/lib/supabase/server";
 import { ESTADOS_COMPROBANTE, TIPOS_COMPROBANTE, type EstadoComprobante, type TipoComprobante } from "@/lib/tipos";
@@ -14,7 +14,7 @@ import { agregarLinea, cambiarEstadoComprobante, eliminarBorrador, guardarDatosS
 export const metadata = { title: "Comprobante" };
 
 export default async function ComprobantePage({ params }: { params: Promise<{ id: string }> }) {
-  const perfil = await exigirInterno(["admin", "finanzas", "operaciones", "aduanas"]);
+  const perfil = await exigirInterno(ROLES_FINANZAS);
   const compId = Number((await params).id);
   const supabase = await crearClienteServidor();
   const { data: k } = await supabase
@@ -46,7 +46,7 @@ export default async function ComprobantePage({ params }: { params: Promise<{ id
   const estado = k.estado as EstadoComprobante;
   const editable = estado === "borrador" || estado === "registrado";
   const finanzas = perfil.rol === "finanzas" || perfil.rol === "admin";
-  const registraPagos = perfil.rol === "finanzas";
+  const registraPagos = pagaPagos(perfil);
   const emitido = k.sentido === "EMITIDO";
   const m = k.moneda as "USD" | "PEN";
 
@@ -165,7 +165,7 @@ export default async function ComprobantePage({ params }: { params: Promise<{ id
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                     <input name="cantidad" type="number" step="0.001" defaultValue={1} className="campo" title="Cantidad" />
                     <input name="valor_unitario" type="number" step="0.0001" required placeholder="Valor unit. sin IGV" className="campo" />
-                    <select name="afectacion" className="campo" defaultValue="GRAVADO">
+                    <select name="afectacion" className="campo" defaultValue={k.del_exterior ? "INAFECTO" : "GRAVADO"}>
                       <option value="GRAVADO">Gravado</option>
                       <option value="EXONERADO">Exonerado</option>
                       <option value="INAFECTO">Inafecto</option>
@@ -312,6 +312,10 @@ export default async function ComprobantePage({ params }: { params: Promise<{ id
               <Dato titulo="Vencimiento" valor={fecha(k.fecha_vencimiento)} />
               <Dato titulo="Periodo" valor={k.periodo} mono />
               <Dato titulo="Forma de pago" valor={k.forma_pago} />
+              {k.sentido === "RECIBIDO" && (
+                <Dato titulo="Lo paga" valor={k.pagador === "CLIENTE" ? "El cliente (reembolsable)" : "La empresa"} />
+              )}
+              {k.del_exterior && <Dato titulo="Origen" valor="Del exterior (no domiciliado)" />}
               <Dato titulo="Moneda / TC" valor={`${k.moneda} · ${k.tipo_cambio}`} mono />
               <Dato
                 titulo="Modifica a"

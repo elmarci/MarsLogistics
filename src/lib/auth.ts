@@ -38,4 +38,10 @@ export async function exigirCliente(): Promise<Perfil> {
 }
 
 export const puedeEscribir = (p: Perfil) => p.rol !== "consulta" && p.rol !== "cliente";
-export const puedeVerCostos = (p: Perfil) => ["admin", "finanzas", "operaciones", "aduanas"].includes(p.rol);
+const ROLES_COSTOS = ["admin", "finanzas", "operaciones", "aduanas", "jefatura", "gerencia"] as const;
+export const ROLES_FINANZAS: Rol[] = [...ROLES_COSTOS];
+export const puedeVerCostos = (p: Perfil) => (ROLES_COSTOS as readonly string[]).includes(p.rol);
+/** Aprueba o rechaza solicitudes de pago. */
+export const apruebaPagos = (p: Perfil) => p.rol === "jefatura" || p.rol === "gerencia";
+/** Registra el pago (número de operación y voucher). */
+export const pagaPagos = (p: Perfil) => p.rol === "finanzas" || p.rol === "admin";

@@ -9,9 +9,11 @@ insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-000000000001', 'ops@mac.pe'),
   ('00000000-0000-0000-0000-000000000002', 'cliente.a@minera.pe'),
   ('00000000-0000-0000-0000-000000000003', 'nuevo@x.pe'),
-  ('00000000-0000-0000-0000-000000000004', 'ana.finanzas@mac.pe');
+  ('00000000-0000-0000-0000-000000000004', 'ana.finanzas@mac.pe'),
+  ('00000000-0000-0000-0000-000000000005', 'jefa@mac.pe');
 update perfil set rol = 'operaciones', activo = true, nombre = 'Ops' where email = 'ops@mac.pe';
 update perfil set rol = 'finanzas', activo = true, nombre = 'Ana' where email = 'ana.finanzas@mac.pe';
+update perfil set rol = 'jefatura', activo = true, nombre = 'Jefa' where email = 'jefa@mac.pe';
 update perfil set rol = 'cliente', cliente_id = (select id from cliente where razon_social = 'MINERA A'), activo = true
   where email = 'cliente.a@minera.pe';
 
@@ -120,7 +122,7 @@ do $$ begin
   update solicitud_pago set estado = 'aprobada';
   raise exception 'no debió permitir';
 exception when others then
-  if sqlerrm not like 'Solo finanzas%' then raise; end if;
+  if sqlerrm not like 'Solo jefatura o gerencia%' then raise; end if;
 end $$;
 select pg_temp.verificar(true, 'operaciones no aprueba pagos');
 
@@ -128,11 +130,40 @@ select pg_temp.verificar(true, 'operaciones no aprueba pagos');
 set request.jwt.claim.sub = '00000000-0000-0000-0000-000000000004';
 select pg_temp.verificar((select count(*) from notificacion where titulo = 'Nueva tarea: Pedir BL') = 1, 'aviso de tarea asignada');
 select pg_temp.verificar((select count(*) from notificacion where titulo like '%te mencionó%') = 1, 'aviso de mención');
-select pg_temp.verificar((select count(*) from notificacion where titulo like 'Pago por aprobar%') = 1, 'aviso de pago por aprobar');
 select pg_temp.verificar((select count(*) from notificacion where titulo like '%con levante') = 1, 'aviso de levante');
+do $$ begin
+  update solicitud_pago set estado = 'aprobada';
+  raise exception 'no debió permitir';
+exception when others then
+  if sqlerrm not like 'Solo jefatura o gerencia%' then raise; end if;
+end $$;
+select pg_temp.verificar(true, 'finanzas no aprueba pagos');
+
+-- ---------- Jefatura aprueba ----------
+set request.jwt.claim.sub = '00000000-0000-0000-0000-000000000005';
+select pg_temp.verificar((select count(*) from notificacion where titulo like 'Pago por aprobar%') = 1, 'aviso de pago por aprobar a jefatura');
 update solicitud_pago set estado = 'aprobada';
-update solicitud_pago set estado = 'pagada';
-select pg_temp.verificar((select estado from solicitud_pago) = 'pagada', 'finanzas aprueba y paga');
+select pg_temp.verificar((select aprobado_por from solicitud_pago) = '00000000-0000-0000-0000-000000000005', 'jefatura aprueba el pago');
+do $$ begin
+  update solicitud_pago set estado = 'pagada', numero_operacion = '123';
+  raise exception 'no debió permitir';
+exception when others then
+  if sqlerrm not like 'Solo Finanzas%' then raise; end if;
+end $$;
+select pg_temp.verificar(true, 'jefatura no registra el pago');
+
+-- ---------- Finanzas paga ----------
+set request.jwt.claim.sub = '00000000-0000-0000-0000-000000000004';
+select pg_temp.verificar((select count(*) from notificacion where titulo like 'Pago por realizar%') = 1, 'aviso a finanzas del pago aprobado');
+do $$ begin
+  update solicitud_pago set estado = 'pagada';
+  raise exception 'no debió permitir';
+exception when others then
+  if sqlerrm not like 'Indica el número de operación%' then raise; end if;
+end $$;
+select pg_temp.verificar(true, 'el pago exige número de operación o voucher');
+update solicitud_pago set estado = 'pagada', numero_operacion = 'OP-778899', medio_pago = 'TRANSFERENCIA';
+select pg_temp.verificar((select estado::text || pagado_por::text from solicitud_pago) = 'pagada00000000-0000-0000-0000-000000000004', 'finanzas registra el pago');
 
 -- ---------- Cliente A ----------
 set request.jwt.claim.sub = '00000000-0000-0000-0000-000000000002';

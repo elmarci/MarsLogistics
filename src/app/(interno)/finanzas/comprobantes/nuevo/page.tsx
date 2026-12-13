@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Formulario } from "@/components/Formulario";
 import { AreaTexto, Campo, Encabezado, Rejilla, Selector } from "@/components/ui";
-import { exigirInterno } from "@/lib/auth";
+import { exigirInterno, ROLES_FINANZAS } from "@/lib/auth";
 import { catalogos } from "@/lib/catalogos";
 import { crearClienteServidor } from "@/lib/supabase/server";
 import { TIPOS_COMPROBANTE } from "@/lib/tipos";
@@ -14,7 +14,7 @@ export default async function NuevoComprobantePage({
 }: {
   searchParams: Promise<{ sentido?: string; expediente?: string; ref?: string; tipo?: string }>;
 }) {
-  await exigirInterno(["admin", "finanzas", "operaciones", "aduanas"]);
+  await exigirInterno(ROLES_FINANZAS);
   const sp = await searchParams;
   const supabase = await crearClienteServidor();
   const { data: origen } = sp.ref
@@ -94,6 +94,23 @@ export default async function NuevoComprobantePage({
           )}
           <Selector name="expediente_id" label="Expediente (imputación principal)" opciones={opcionesExp} defaultValue={origen?.expediente_id ?? sp.expediente} />
         </Rejilla>
+        {sentido === "RECIBIDO" && (
+          <Rejilla columnas={2}>
+            <Selector
+              name="pagador"
+              label="¿Quién lo paga?"
+              vacio={false}
+              opciones={[
+                { value: "EMPRESA", label: "La empresa (costo propio)" },
+                { value: "CLIENTE", label: "El cliente (gasto reembolsable)" },
+              ]}
+            />
+            <label className="flex items-center gap-2 self-end pb-2 text-sm">
+              <input type="checkbox" name="del_exterior" className="h-4 w-4" />
+              Documento del exterior (proveedor no domiciliado, sin IGV)
+            </label>
+          </Rejilla>
+        )}
         <Rejilla columnas={4}>
           <Selector name="moneda" label="Moneda" vacio={false} opciones={[{ value: "USD", label: "USD" }, { value: "PEN", label: "PEN" }]} defaultValue={origen?.moneda ?? "USD"} />
           <Campo name="tipo_cambio" label="Tipo de cambio (S/ por US$)" type="number" step="0.0001" defaultValue={origen?.tipo_cambio ?? 1} />

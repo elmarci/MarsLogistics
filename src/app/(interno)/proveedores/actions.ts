@@ -17,6 +17,10 @@ const esquema = z.object({
   email: texto,
   telefono: texto,
   condiciones_pago: texto,
+  banco: texto,
+  cuenta_bancaria: texto,
+  cci: texto,
+  cuenta_detracciones: texto,
   estado_homologacion: z.enum(["pendiente", "homologado", "observado", "suspendido"]).default("pendiente"),
 });
 

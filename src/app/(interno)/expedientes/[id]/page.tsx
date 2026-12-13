@@ -10,10 +10,10 @@ import { Liquidacion, ListaCotizaciones, Rentabilidad, type Cotizacion, type Fil
 import { NuevaCotizacion } from "@/components/operacion/NuevaCotizacion";
 import { NuevoCosteo, ResumenCosteo, TablaCosteo, type LineaCosteo, type Resumen } from "@/components/operacion/Costeo";
 import { PanelDocumentos, type Documento } from "@/components/operacion/Documentos";
-import { ListaPagos, NuevaSolicitud, type SolicitudPago } from "@/components/operacion/Pagos";
+import { COLUMNAS_PAGO, ListaPagos, NuevaSolicitud, type SolicitudPago } from "@/components/operacion/Pagos";
 import { ListaTareas, NuevaTarea, type Tarea } from "@/components/operacion/Tareas";
 import { Dato, Encabezado, IconoTipo, Insignia, Kpi, Vacio, dinero, fecha } from "@/components/ui";
-import { exigirInterno, puedeEscribir, puedeVerCostos } from "@/lib/auth";
+import { apruebaPagos, exigirInterno, pagaPagos, puedeEscribir, puedeVerCostos } from "@/lib/auth";
 import { catalogos } from "@/lib/catalogos";
 import { equipo, etapasPorTipo, reglasSiguiente, sugerirSiguientes, type Avance, type RefBreve } from "@/lib/operacion";
 import { crearClienteServidor } from "@/lib/supabase/server";
@@ -75,7 +75,7 @@ export default async function ExpedientePage({
       .limit(60),
     supabase
       .from("solicitud_pago")
-      .select("id, concepto, monto, moneda, estado, fecha_limite, creado_en, observacion, proveedor:proveedor_id(nombre_corto, razon_social), solicitante:solicitado_por(nombre), referencia:referencia_id(id, codigo)")
+      .select(COLUMNAS_PAGO)
       .eq("expediente_id", expedienteId)
       .order("creado_en", { ascending: false }),
     costos
@@ -380,7 +380,7 @@ export default async function ExpedientePage({
           documentos={docs.map((d) => ({ value: d.id, label: `${d.tipo_documento} · ${d.nombre_archivo}` }))}
         />
       )}>
-        <ListaPagos pagos={listaPagos} aprueba={perfil.rol === "finanzas"} contexto />
+        <ListaPagos pagos={listaPagos} aprueba={apruebaPagos(perfil)} paga={pagaPagos(perfil)} contexto />
       </Seccion>
       {costos && (
         <Seccion
